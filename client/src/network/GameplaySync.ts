@@ -1,0 +1,321 @@
+import type { Room } from "@colyseus/sdk";
+import type { CharacterAnimState } from "../animation/AnimationTypes";
+import type { CharacterSlotId } from "../lobby/TeamSession";
+
+export type SoundKind =
+  | "footstep"
+  | "run"
+  | "jump"
+  | "land"
+  | "metal"
+  | "splash"
+  | "pebble";
+
+export type ListenerState =
+  | "sleeping"
+  | "wandering"
+  | "listening"
+  | "investigating"
+  | "searching"
+  | "chasing"
+  | "attacking"
+  | "retreating";
+
+export type SyncedListenerSnapshot = {
+  id: string;
+  x: number;
+  y: number;
+  vx: number;
+  facing: -1 | 1;
+  state: ListenerState;
+  suspicion: number;
+  targetX: number | null;
+  lastSoundKind: SoundKind | null;
+};
+
+export type SoundWaveBroadcast = {
+  x: number;
+  y: number;
+  radius: number;
+  intensity: number;
+  kind: SoundKind;
+};
+
+export type PebbleThrowBroadcast = {
+  startX: number;
+  startY: number;
+  impactX: number;
+  impactY: number;
+  soundKind: SoundKind;
+};
+
+export type OutgoingPlayerSync = {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  facing: -1 | 1;
+  isGrounded: boolean;
+  isCrawling: boolean;
+  isClimbing: boolean;
+  isSwimming: boolean;
+  justJumped: boolean;
+  justLanded: boolean;
+  landingSpeed: number;
+  animState: CharacterAnimState;
+};
+
+export type SyncedPlayerSnapshot = {
+  slot: 1 | 2;
+  sessionId: string | null;
+  characterId: CharacterSlotId;
+  connected: boolean;
+  reconnecting: boolean;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  facing: -1 | 1;
+  isGrounded: boolean;
+  isCrawling: boolean;
+  isClimbing: boolean;
+  isSwimming: boolean;
+  isHidden: boolean;
+  justJumped: boolean;
+  justLanded: boolean;
+  landingSpeed: number;
+  animState: CharacterAnimState;
+  atExitGate: boolean;
+};
+
+export type SyncedEnemySnapshot = {
+  id: string;
+  x: number;
+  y: number;
+  vx: number;
+  facing: -1 | 1;
+  mode: "patrol" | "alert" | "stunned";
+  stunRemainingMs: number;
+};
+
+export type WorldSnapshot = {
+  serverTime: number;
+  roomId: string;
+  roomOrder: number;
+  roomTitle: string;
+  players: [SyncedPlayerSnapshot, SyncedPlayerSnapshot];
+  plates: {
+    plateA: boolean;
+    plateB: boolean;
+  };
+  doorOpen: boolean;
+  crystalActive: boolean;
+  activeCheckpointId: string | null;
+  checkpointPos: {
+    spawnA: { x: number; y: number };
+    spawnB: { x: number; y: number };
+  };
+  discoveredSecrets: string[];
+  enemies: SyncedEnemySnapshot[];
+  listener: SyncedListenerSnapshot | null;
+  expeditionComplete: boolean;
+};
+
+export type RoomTransitionPayload = {
+  roomId: string;
+  roomTitle: string;
+  spawnKey: string;
+  spawnA: { x: number; y: number };
+  spawnB: { x: number; y: number };
+  transitionSeq: number;
+};
+
+export type GameplaySyncCallbacks = {
+  onSnapshot: (snapshot: WorldSnapshot) => void;
+  onHurt: (payload: { source: string; respawn?: { x: number; y: number } }) => void;
+  onInteractionEffect: (effect: string) => void;
+  onSoundWave: (wave: SoundWaveBroadcast) => void;
+  onPebbleThrown: (pebble: PebbleThrowBroadcast) => void;
+  onCheckpointActivated: (checkpointId: string) => void;
+  onSecretDiscovered: (secretId: string) => void;
+  onRoomTransition: (payload: RoomTransitionPayload) => void;
+  onPartnerConnection: (info: {
+    connected: boolean;
+    reconnecting: boolean;
+    message: string;
+  }) => void;
+  onNotice: (message: string) => void;
+  onDisconnected: () => void;
+};
+
+const ACTIVE_SEND_INTERVAL_MS = 55;
+const IDLE_HEARTBEAT_MS = 250;
+
+/**
+ * Manages throttled client->server player state sync and authoritative
+ * server->client world snapshots across all connected rooms.
+ */
+export class GameplaySync {
+  private readonly unsubscribers: Array<() => void> = [];
+  private timeSinceSendMs = 0;
+  private lastSent: OutgoingPlayerSync | null = null;
+  private leavingIntentionally = false;
+
+  constructor(
+    private readonly room: Room,
+    private readonly callbacks: GameplaySyncCallbacks
+  ) {
+    this.unsubscribers.push(
+      this.room.onMessage("world_snapshot", (snapshot: WorldSnapshot) => {
+        this.callbacks.onSnapshot(snapshot);
+      })
+    );
+
+    this.unsubscribers.push(
+      this.room.onMessage(
+        "player_hurt",
+        (payload: { source?: string; respawn?: { x: number; y: number } }) => {
+          this.callbacks.onHurt({
+            source: payload?.source ?? "hazard",
+            respawn: payload?.respawn,
+          });
+        }
+      )
+    );
+
+    this.unsubscribers.push(
+      this.room.onMessage(
+        "interaction_event",
+        (payload: { effect?: string }) => {
+          this.callbacks.onInteractionEffect(payload?.effect ?? "crystal_pulse");
+        }
+      )
+    );
+
+    this.unsubscribers.push(
+      this.room.onMessage("sound_wave", (wave: SoundWaveBroadcast) => {
+        this.callbacks.onSoundWave(wave);
+      })
+    );
+
+    this.unsubscribers.push(
+      this.room.onMessage("pebble_thrown", (pebble: PebbleThrowBroadcast) => {
+        this.callbacks.onPebbleThrown(pebble);
+      })
+    );
+
+    this.unsubscribers.push(
+      this.room.onMessage(
+        "checkpoint_activated",
+        (payload: { checkpointId?: string }) => {
+          if (payload?.checkpointId) {
+            this.callbacks.onCheckpointActivated(payload.checkpointId);
+          }
+        }
+      )
+    );
+
+    this.unsubscribers.push(
+      this.room.onMessage(
+        "secret_discovered",
+        (payload: { secretId?: string }) => {
+          if (payload?.secretId) {
+            this.callbacks.onSecretDiscovered(payload.secretId);
+          }
+        }
+      )
+    );
+
+    this.unsubscribers.push(
+      this.room.onMessage("room_transition", (payload: RoomTransitionPayload) => {
+        this.callbacks.onRoomTransition(payload);
+      })
+    );
+
+    this.unsubscribers.push(
+      this.room.onMessage(
+        "partner_connection",
+        (info: {
+          connected: boolean;
+          reconnecting: boolean;
+          message: string;
+        }) => {
+          this.callbacks.onPartnerConnection(info);
+        }
+      )
+    );
+
+    this.unsubscribers.push(
+      this.room.onMessage("room_notice", (payload: { message?: string }) => {
+        if (payload?.message) {
+          this.callbacks.onNotice(payload.message);
+        }
+      })
+    );
+
+    const handleLeave = () => {
+      if (!this.leavingIntentionally) {
+        this.callbacks.onDisconnected();
+      }
+    };
+    this.room.onLeave(handleLeave);
+    this.unsubscribers.push(() => {
+      this.room.onLeave.remove(handleLeave);
+    });
+
+    this.room.send("request_world_snapshot");
+  }
+
+  sendLocalState(deltaMs: number, state: OutgoingPlayerSync): void {
+    this.timeSinceSendMs += deltaMs;
+
+    const discreteEvent =
+      state.justJumped ||
+      state.justLanded ||
+      this.lastSent === null ||
+      this.lastSent.animState !== state.animState ||
+      this.lastSent.facing !== state.facing ||
+      this.lastSent.isGrounded !== state.isGrounded;
+
+    const moving =
+      Math.abs(state.vx) > 4 ||
+      Math.abs(state.vy) > 4 ||
+      Math.abs((this.lastSent?.x ?? state.x) - state.x) > 1.5 ||
+      Math.abs((this.lastSent?.y ?? state.y) - state.y) > 1.5;
+
+    const interval = moving ? ACTIVE_SEND_INTERVAL_MS : IDLE_HEARTBEAT_MS;
+
+    if (!discreteEvent && this.timeSinceSendMs < interval) {
+      return;
+    }
+
+    this.timeSinceSendMs = 0;
+    this.lastSent = { ...state };
+    this.room.send("player_sync", {
+      ...state,
+      x: Math.round(state.x * 10) / 10,
+      y: Math.round(state.y * 10) / 10,
+      vx: Math.round(state.vx),
+      vy: Math.round(state.vy),
+    });
+  }
+
+  sendInteractionRequest(): void {
+    this.room.send("interact_request");
+  }
+
+  sendThrowPebble(): void {
+    this.room.send("throw_pebble");
+  }
+
+  markIntentionalLeave(): void {
+    this.leavingIntentionally = true;
+  }
+
+  dispose(): void {
+    for (const off of this.unsubscribers) {
+      off();
+    }
+    this.unsubscribers.length = 0;
+  }
+}

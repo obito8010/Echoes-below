@@ -1,0 +1,338 @@
+import Phaser from "phaser";
+import { RoomAudioManager } from "../audio/RoomAudioManager";
+import { FollowCamera } from "../camera/FollowCamera";
+import { ListenerView } from "../enemies/ListenerView";
+import { SentinelView } from "../enemies/SentinelView";
+import { CoopObjectsView } from "../interactions/CoopObjectsView";
+import type { WorldSnapshot } from "../network/GameplaySync";
+import { PlatformCollision } from "../physics/PlatformCollision";
+import { AtmosphericSystem } from "./AtmosphericSystem";
+import { AwakeningArtLayer } from "./AwakeningArtLayer";
+import type { Point2D, RoomBlueprint } from "./LevelTypes";
+import { ShelterArtLayer } from "./ShelterArtLayer";
+import { TiledMapLoader } from "./TiledMapLoader";
+import { getClientRoomBlueprint } from "./WorldBlueprints";
+
+export type LoadedRoom = {
+  blueprint: RoomBlueprint;
+  objectsView: CoopObjectsView;
+  enemies: Map<string, SentinelView>;
+  listenerView: ListenerView | null;
+  triggerInteractionEffect: (effect: string, listenerX?: number) => void;
+  updateVisuals: (
+    time: number,
+    deltaMs: number,
+    localFocus?: Point2D | null,
+    partnerFocus?: Point2D | null
+  ) => void;
+  unload: () => void;
+};
+
+/**
+ * Reusable level manager handling efficient loading, caching, and unloading
+ * across all 10 connected locations (including optional Tiled JSON maps).
+ */
+export class RoomManager {
+  private readonly tiledLoader = new TiledMapLoader();
+  private readonly blueprintCache = new Map<string, RoomBlueprint>();
+  private activeRoom: LoadedRoom | null = null;
+
+  constructor(
+    private readonly scene: Phaser.Scene,
+    private readonly collision: PlatformCollision,
+    private readonly camera: FollowCamera,
+    private readonly audioManager: RoomAudioManager
+  ) {}
+
+  getActiveRoom(): LoadedRoom | null {
+    return this.activeRoom;
+  }
+
+  async loadRoom(roomId: string): Promise<LoadedRoom> {
+    this.unloadActiveRoom();
+
+    const blueprint = await this.resolveBlueprint(roomId);
+
+    this.scene.physics.world.setBounds(
+      0,
+      0,
+      blueprint.worldWidth,
+      blueprint.worldHeight
+    );
+    this.camera.setBounds(blueprint.worldWidth, blueprint.worldHeight);
+    this.audioManager.playRoomAudio(blueprint.audio);
+
+    // 1. Register pure solid colliders for this room
+    for (const c of blueprint.colliders) {
+      this.collision.addColliderRect(c.left, c.top, c.width, c.height);
+    }
+
+    // 2. Build visual decoration layer (specialized room art or reusable themed layer)
+    const ownedDisplayObjects: Phaser.GameObjects.GameObject[] = [];
+    let awakeningArt: AwakeningArtLayer | null = null;
+    let shelterArt: ShelterArtLayer | null = null;
+
+    const isAwakening = Boolean(
+      blueprint.theme.useAwakeningArt || blueprint.theme.artStyle === "awakening"
+    );
+    const isShelter = blueprint.theme.artStyle === "shelter";
+
+    if (isAwakening) {
+      awakeningArt = new AwakeningArtLayer(this.scene);
+      awakeningArt.build(
+        blueprint.worldWidth,
+        blueprint.worldHeight,
+        blueprint.colliders,
+        blueprint.waterZones[0],
+        blueprint.climbZones[0]
+      );
+    } else if (isShelter) {
+      shelterArt = new ShelterArtLayer(this.scene);
+      shelterArt.build(
+        blueprint.worldWidth,
+        blueprint.worldHeight,
+        blueprint.colliders,
+        blueprint.climbZones[0],
+        blueprint.npc ? { x: blueprint.npc.x, y: blueprint.npc.y } : { x: 1050, y: 760 }
+      );
+    } else {
+      this.buildThemedRoomVisuals(blueprint, ownedDisplayObjects);
+    }
+
+    const atmosphere = new AtmosphericSystem(this.scene);
+    atmosphere.build(blueprint, {
+      includeParallaxBackdrop: !isAwakening && !isShelter,
+      includeFog: !isAwakening,
+      includeDustMotes: !isAwakening && !isShelter,
+      includeWaterEffects: !isAwakening,
+      includeMushroomsAndPlants: !isAwakening && !isShelter,
+      includeDistantCreatures: true,
+      includeDynamicLighting: true,
+    });
+
+    // 3. Render shared metal floor grates and root-shadow hiding alcoves
+    this.buildAcousticAndStealthZones(blueprint, ownedDisplayObjects);
+
+    // 4. Build interactive co-op objects & enemy views
+    const objectsView = new CoopObjectsView(
+      this.scene,
+      blueprint,
+      this.collision.getGroup()
+    );
+
+    const enemies = new Map<string, SentinelView>();
+    for (const e of blueprint.enemies) {
+      enemies.set(e.id, new SentinelView(this.scene, e.startX, e.y));
+    }
+
+    const listenerView = blueprint.listener
+      ? new ListenerView(
+          this.scene,
+          blueprint.listener.startX,
+          blueprint.listener.y
+        )
+      : null;
+
+    const loaded: LoadedRoom = {
+      blueprint,
+      objectsView,
+      enemies,
+      listenerView,
+      triggerInteractionEffect: (effect: string, listenerX?: number) => {
+        if (effect === "npc_talk") {
+          shelterArt?.playCaretakerReaction();
+        } else {
+          objectsView.playCrystalPulse(listenerX);
+        }
+      },
+      updateVisuals: (
+        time: number,
+        deltaMs: number,
+        localFocus?: Point2D | null,
+        partnerFocus?: Point2D | null
+      ) => {
+        awakeningArt?.update(deltaMs);
+        shelterArt?.update(deltaMs);
+        atmosphere.update(deltaMs, localFocus, partnerFocus);
+        for (const enemy of enemies.values()) {
+          enemy.update(time, deltaMs);
+        }
+        listenerView?.update(deltaMs);
+      },
+      unload: () => {
+        awakeningArt?.destroy();
+        shelterArt?.destroy();
+        atmosphere.destroy();
+        objectsView.destroy();
+        listenerView?.destroy();
+        for (const enemy of enemies.values()) {
+          enemy.destroy();
+        }
+        enemies.clear();
+        for (const obj of ownedDisplayObjects) {
+          obj.destroy();
+        }
+        ownedDisplayObjects.length = 0;
+        this.collision.clearAll();
+      },
+    };
+
+    this.activeRoom = loaded;
+    return loaded;
+  }
+
+  applySnapshot(snapshot: WorldSnapshot, listenerX?: number): void {
+    if (!this.activeRoom || this.activeRoom.blueprint.roomId !== snapshot.roomId) {
+      return;
+    }
+
+    this.activeRoom.objectsView.applySnapshot(snapshot, listenerX);
+    for (const enemyState of snapshot.enemies) {
+      const view = this.activeRoom.enemies.get(enemyState.id);
+      view?.applySnapshot(enemyState);
+    }
+    if (snapshot.listener && this.activeRoom.listenerView) {
+      this.activeRoom.listenerView.applySnapshot(snapshot.listener);
+    }
+  }
+
+  unloadActiveRoom(): void {
+    if (this.activeRoom) {
+      this.activeRoom.unload();
+      this.activeRoom = null;
+    }
+  }
+
+  private buildAcousticAndStealthZones(
+    blueprint: RoomBlueprint,
+    owned: Phaser.GameObjects.GameObject[]
+  ): void {
+    const gfx = this.scene.add.graphics().setDepth(4);
+
+    // Resonant metal floor grates (bright slate-amber ribs)
+    for (const m of blueprint.metalZones) {
+      gfx.fillStyle(0x334155, 0.92);
+      gfx.fillRect(m.x, m.y + 10, m.width, 10);
+      gfx.lineStyle(1.5, 0xfbbf24, 0.55);
+      gfx.strokeRect(m.x, m.y + 10, m.width, 10);
+      for (let rx = m.x + 12; rx < m.x + m.width - 8; rx += 16) {
+        gfx.beginPath();
+        gfx.moveTo(rx, m.y + 10);
+        gfx.lineTo(rx, m.y + 20);
+        gfx.strokePath();
+      }
+    }
+
+    // Dark root-shadow hiding alcoves
+    for (const h of blueprint.hideZones) {
+      gfx.fillStyle(0x03070b, 0.72);
+      gfx.fillRoundedRect(h.x, h.y, h.width, h.height, { tl: 24, tr: 24, bl: 0, br: 0 });
+      gfx.lineStyle(1.5, 0x334155, 0.45);
+      gfx.strokeRoundedRect(h.x, h.y, h.width, h.height, { tl: 24, tr: 24, bl: 0, br: 0 });
+    }
+
+    owned.push(gfx);
+  }
+
+  private async resolveBlueprint(roomId: string): Promise<RoomBlueprint> {
+    const cached = this.blueprintCache.get(roomId);
+    if (cached) {
+      return cached;
+    }
+
+    const base = getClientRoomBlueprint(roomId);
+    if (base.tiledMapUrl) {
+      const parsed = await this.tiledLoader.load(base.tiledMapUrl, base);
+      this.blueprintCache.set(roomId, parsed);
+      return parsed;
+    }
+
+    this.blueprintCache.set(roomId, base);
+    return base;
+  }
+
+  private buildThemedRoomVisuals(
+    blueprint: RoomBlueprint,
+    owned: Phaser.GameObjects.GameObject[]
+  ): void {
+    const { worldWidth, worldHeight, theme } = blueprint;
+
+    const sky = this.scene.add.graphics().setDepth(-20);
+    sky.fillGradientStyle(
+      theme.topColor,
+      theme.topColor,
+      theme.bottomColor,
+      theme.topColor,
+      1
+    );
+    sky.fillRect(0, 0, worldWidth, worldHeight);
+    owned.push(sky);
+
+    for (let x = 220; x < worldWidth; x += 360) {
+      owned.push(
+        this.scene.add
+          .rectangle(x, worldHeight, 84, 620, 0x0b1a20, 0.45)
+          .setOrigin(0.5, 1)
+          .setScrollFactor(0.38, 0.75)
+          .setDepth(-12)
+      );
+    }
+
+    const stone = this.scene.add.graphics().setDepth(2);
+    for (const c of blueprint.colliders) {
+      stone.fillStyle(theme.stoneFill, 1);
+      stone.fillRect(c.left, c.top, c.width, c.height);
+      stone.lineStyle(2, theme.stoneStroke, 0.9);
+      stone.strokeRect(c.left, c.top, c.width, c.height);
+
+      // Subtle rim highlight along walkable ledge top for crisp readability
+      if (c.height <= 260) {
+        stone.lineStyle(1.5, theme.accentColor, 0.34);
+        stone.beginPath();
+        stone.moveTo(c.left + 2, c.top + 1);
+        stone.lineTo(c.left + c.width - 2, c.top + 1);
+        stone.strokePath();
+      }
+
+      if (c.mossyTop) {
+        stone.fillStyle(theme.accentColor, 0.35);
+        for (let mx = c.left + 18; mx < c.left + c.width - 28; mx += 72) {
+          stone.fillRoundedRect(mx, c.top - 2, 24, 5, 2.5);
+        }
+      }
+    }
+    owned.push(stone);
+
+    for (const z of blueprint.climbZones) {
+      const cx = z.x + z.width / 2;
+      owned.push(
+        this.scene.add
+          .rectangle(cx, z.y, 6, z.height, theme.accentColor, 0.35)
+          .setOrigin(0.5, 0)
+          .setDepth(3)
+      );
+      for (let y = z.y + 18; y < z.y + z.height - 6; y += 26) {
+        owned.push(
+          this.scene.add
+            .rectangle(cx, y, 22, 4, theme.accentColor, 0.65)
+            .setDepth(3)
+        );
+      }
+    }
+
+    for (const pool of blueprint.waterZones) {
+      owned.push(
+        this.scene.add
+          .rectangle(pool.x, pool.y, pool.width, pool.height, 0x0c4a6e, 0.38)
+          .setOrigin(0, 0)
+          .setDepth(6)
+      );
+      owned.push(
+        this.scene.add
+          .rectangle(pool.x, pool.y, pool.width, 2.5, 0x67e8f9, 0.65)
+          .setOrigin(0, 0)
+          .setDepth(7)
+      );
+    }
+  }
+}

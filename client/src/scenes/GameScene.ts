@@ -1,0 +1,1624 @@
+import Phaser from "phaser";
+import { CharacterAnimator } from "../animation/CharacterAnimator";
+import { resolveCharacterManifest } from "../animation/CharacterAssetManifests";
+import { AmbientSoundEvents } from "../audio/AmbientSoundEvents";
+import { GameSoundEffects, type SurfaceKind } from "../audio/GameSoundEffects";
+import { RoomAudioManager } from "../audio/RoomAudioManager";
+import { SoundEngine } from "../audio/SoundEngine";
+import { FollowCamera } from "../camera/FollowCamera";
+import { KeyboardInput, type SingleCharacterControls } from "../controls/KeyboardInput";
+import { spawnPebbleArcVisual, spawnSoundWaveVisual } from "../enemies/ListenerView";
+import type { RectBounds, RoomBlueprint } from "../levels/LevelTypes";
+import { RoomManager, type LoadedRoom } from "../levels/RoomManager";
+import {
+  TeamSession,
+  type CharacterSlotId,
+  type ExpeditionStartedPayload,
+} from "../lobby/TeamSession";
+import {
+  PlayerController,
+  type MovementEnvironmentMode,
+  type MovementInput,
+  type PlayerMotionState,
+} from "../movement/PlayerController";
+import {
+  GameplaySync,
+  type ListenerState,
+  type RoomTransitionPayload,
+  type SyncedPlayerSnapshot,
+  type WorldSnapshot,
+} from "../network/GameplaySync";
+import { ServerConnection } from "../network/ServerConnection";
+import { PlatformCollision } from "../physics/PlatformCollision";
+import { SettingsStore } from "../ui/SettingsStore";
+
+type GameSceneData = {
+  teamSession?: TeamSession;
+  expedition?: ExpeditionStartedPayload;
+  roomId?: string;
+  localTwoPlayerTest?: boolean;
+};
+
+type LocalCharacterActor = {
+  id: CharacterSlotId;
+  slot: 1 | 2;
+  controller: PlayerController;
+  animator: CharacterAnimator;
+  isClimbing: boolean;
+  wasInWater: boolean;
+  lastSafePos: { x: number; y: number };
+};
+
+type RemotePartnerActor = {
+  id: CharacterSlotId;
+  slot: 1 | 2;
+  sprite: Phaser.Physics.Arcade.Sprite;
+  animator: CharacterAnimator;
+  target: SyncedPlayerSnapshot | null;
+  pendingJustJumped: boolean;
+  pendingJustLanded: boolean;
+  pendingLandingSpeed: number;
+};
+
+const IDLE_INPUT: MovementInput = {
+  moveX: 0,
+  jumpPressed: false,
+  jumpHeld: false,
+  jumpJustReleased: false,
+};
+
+/**
+ * Unified gameplay scene powered by RoomManager across all 10 connected locations.
+ * Handles efficient room loading/unloading and multiplayer-safe transitions without
+ * duplicating level logic.
+ */
+export class GameScene extends Phaser.Scene {
+  private teamSession: TeamSession | null = null;
+  private expeditionData: ExpeditionStartedPayload | null = null;
+  private currentRoomId = "room_01";
+  private isRoomReady = false;
+  private isTransitioning = false;
+  private lastTransitionSeq = 0;
+
+  private keyboardInput!: KeyboardInput;
+  private collision!: PlatformCollision;
+  private followCamera!: FollowCamera;
+  private soundEvents!: AmbientSoundEvents;
+  private roomAudio!: RoomAudioManager;
+  private roomManager!: RoomManager;
+
+  // Synchronized 2-player actors (or solo fallback)
+  private localActor: LocalCharacterActor | null = null;
+  private remotePartner: RemotePartnerActor | null = null;
+  private soloSecondaryActor: LocalCharacterActor | null = null;
+  private gameplaySync: GameplaySync | null = null;
+
+  private pendingServerHurt = false;
+  private pendingServerInteract = false;
+  private lastListenerState: ListenerState | null = null;
+  private listenerCueCooldownMs = 0;
+  private wasExpeditionComplete = false;
+  private localCameraFocusSlot: 1 | 2 = 1;
+  private localDoorOpen = false;
+  private localCheckpointId: string | null = null;
+  private localDiscoveredSecrets = new Set<string>();
+  private localCaretakerLine = 0;
+
+  // HUD & overlays
+  private hudRoot: HTMLDivElement | null = null;
+  private hudHeaderTitleEl: HTMLSpanElement | null = null;
+  private hudAnimStateEl: HTMLSpanElement | null = null;
+  private hudListenerEl: HTMLSpanElement | null = null;
+  private hudPartnerBadgeEl: HTMLSpanElement | null = null;
+  private hudBannerEl: HTMLDivElement | null = null;
+  private hudTitleCardEl: HTMLDivElement | null = null;
+  private audioModalEl: HTMLDivElement | null = null;
+  private reconnectOverlayEl: HTMLDivElement | null = null;
+  private reconnectBtnEl: HTMLButtonElement | null = null;
+  private bannerTimer: number | null = null;
+  private titleCardTimer: number | null = null;
+  private unsubscribeAudioSettings: (() => void) | null = null;
+
+  constructor() {
+    super({ key: "GameScene" });
+  }
+
+  create(data?: GameSceneData): void {
+    this.teamSession = data?.teamSession ?? null;
+    this.expeditionData = data?.expedition ?? null;
+    this.currentRoomId =
+      data?.roomId ?? data?.expedition?.currentRoomId ?? "room_01";
+    this.isRoomReady = false;
+    this.isTransitioning = false;
+    this.lastTransitionSeq = 0;
+
+    this.localActor = null;
+    this.remotePartner = null;
+    this.soloSecondaryActor = null;
+    this.gameplaySync = null;
+    this.pendingServerHurt = false;
+    this.pendingServerInteract = false;
+    this.lastListenerState = null;
+    this.listenerCueCooldownMs = 0;
+    this.wasExpeditionComplete = false;
+    this.localCameraFocusSlot = 1;
+    this.localDoorOpen = false;
+    this.localCheckpointId = null;
+    this.localDiscoveredSecrets.clear();
+    this.localCaretakerLine = 0;
+    SoundEngine.installGestureUnlock();
+
+    this.keyboardInput = new KeyboardInput(this);
+    this.collision = new PlatformCollision(this);
+    this.followCamera = new FollowCamera(this, 3200, 960);
+    this.soundEvents = new AmbientSoundEvents(this);
+    this.roomAudio = new RoomAudioManager();
+    this.roomManager = new RoomManager(
+      this,
+      this.collision,
+      this.followCamera,
+      this.roomAudio
+    );
+
+    const isMultiplayer = Boolean(this.teamSession && this.expeditionData);
+    this.createHud("Loading...", isMultiplayer);
+
+    void this.initializeWorld(isMultiplayer);
+
+    this.scale.on("resize", this.handleResize, this);
+    this.events.once(Phaser.Scenes.Events.SHUTDOWN, this.cleanup, this);
+  }
+
+  override update(time: number, delta: number): void {
+    const activeRoom = this.roomManager.getActiveRoom();
+    if (!this.isRoomReady || !activeRoom || !this.localActor) {
+      return;
+    }
+
+    const focusActor =
+      !this.gameplaySync &&
+      this.localCameraFocusSlot === 2 &&
+      this.soloSecondaryActor
+        ? this.soloSecondaryActor
+        : this.localActor;
+    const localSprite = this.localActor.controller.getSprite();
+    const focusSprite = focusActor.controller.getSprite();
+    const focusBody = focusSprite.body as Phaser.Physics.Arcade.Body | null;
+    const partnerPos =
+      this.remotePartner && this.remotePartner.target?.connected
+        ? { x: this.remotePartner.sprite.x, y: this.remotePartner.sprite.y }
+        : this.soloSecondaryActor
+        ? {
+            x: this.soloSecondaryActor.controller.getSprite().x,
+            y: this.soloSecondaryActor.controller.getSprite().y,
+          }
+        : null;
+
+    activeRoom.updateVisuals(
+      time,
+      delta,
+      { x: localSprite.x, y: localSprite.y },
+      partnerPos
+    );
+
+    if (!this.isTransitioning) {
+      this.followCamera.update(delta, focusBody?.velocity.x ?? 0);
+    }
+
+    if (this.listenerCueCooldownMs > 0) {
+      this.listenerCueCooldownMs = Math.max(0, this.listenerCueCooldownMs - delta);
+    }
+
+    if (this.gameplaySync) {
+      this.updateMultiplayerFrame(delta, activeRoom);
+    } else {
+      this.updateSoloFrame(delta, activeRoom);
+    }
+  }
+
+  private async initializeWorld(isMultiplayer: boolean): Promise<void> {
+    const loaded = await this.roomManager.loadRoom(this.currentRoomId);
+    if (!this.scene.isActive()) {
+      return;
+    }
+
+    const bp = loaded.blueprint;
+    const defaultSpawn = bp.spawns.default;
+    if (this.hudHeaderTitleEl) {
+      this.hudHeaderTitleEl.textContent = bp.title;
+    }
+
+    if (isMultiplayer && this.teamSession && this.expeditionData) {
+      const myEntry =
+        this.expeditionData.players.find(
+          (p) => p.sessionId === this.teamSession?.mySessionId
+        ) ?? this.expeditionData.players[0];
+
+      const partnerEntry =
+        this.expeditionData.players.find(
+          (p) => p.sessionId !== myEntry.sessionId
+        ) ?? this.expeditionData.players[1];
+
+      const mySpawn =
+        myEntry.slot === 1 ? defaultSpawn.spawnA : defaultSpawn.spawnB;
+      const partnerSpawn =
+        partnerEntry.slot === 1 ? defaultSpawn.spawnA : defaultSpawn.spawnB;
+
+      this.localActor = this.createLocalActor(
+        myEntry.characterId,
+        myEntry.slot,
+        mySpawn.x,
+        mySpawn.y,
+        myEntry.characterId === "character_a" ? 0x38bdf8 : 0x2dd4bf
+      );
+
+      this.remotePartner = this.createRemotePartner(
+        partnerEntry.characterId,
+        partnerEntry.slot,
+        partnerSpawn.x,
+        partnerSpawn.y,
+        partnerEntry.characterId === "character_a" ? 0x38bdf8 : 0x2dd4bf
+      );
+
+      this.followCamera.follow(this.localActor.controller.getSprite(), true);
+
+      this.gameplaySync = new GameplaySync(this.teamSession.getRoom(), {
+        onSnapshot: (snapshot) => this.handleWorldSnapshot(snapshot),
+        onHurt: (payload) => {
+          this.pendingServerHurt = true;
+          const listenerX = this.localActor?.controller.getSprite().x ?? 0;
+          GameSoundEffects.playHurt(listenerX, listenerX);
+          if (payload.respawn && this.localActor) {
+            this.localActor.controller.resetPosition(
+              payload.respawn.x,
+              payload.respawn.y
+            );
+          }
+        },
+        onInteractionEffect: (effect) => {
+          this.pendingServerInteract = true;
+          const active = this.roomManager.getActiveRoom();
+          const listenerX = this.localActor?.controller.getSprite().x;
+          active?.triggerInteractionEffect(effect, listenerX);
+          if (effect === "npc_talk" && active?.blueprint.npc) {
+            GameSoundEffects.playCaretakerChime(
+              active.blueprint.npc.x,
+              listenerX ?? active.blueprint.npc.x
+            );
+          }
+        },
+        onCheckpointActivated: () => {
+          const listenerX = this.localActor?.controller.getSprite().x ?? 0;
+          GameSoundEffects.playCheckpointLit(listenerX, listenerX);
+          this.showBanner("Sanctuary Checkpoint Lit");
+        },
+        onSecretDiscovered: () => {
+          this.showBanner("Secret Path Discovered");
+        },
+        onRoomTransition: (payload) => {
+          void this.handleServerRoomTransition(payload);
+        },
+        onPartnerConnection: (info) => {
+          this.updatePartnerBadge(
+            info.connected
+              ? "Partner: Connected"
+              : info.reconnecting
+              ? "Partner: Reconnecting..."
+              : "Partner: Left"
+          );
+          this.showBanner(info.message);
+        },
+        onNotice: (message) => {
+          this.showBanner(message);
+        },
+        onSoundWave: (wave) => {
+          spawnSoundWaveVisual(this, wave);
+        },
+        onPebbleThrown: (pebble) => {
+          spawnPebbleArcVisual(this, pebble);
+          const localX = this.localActor?.controller.getSprite().x ?? pebble.impactX;
+          window.setTimeout(() => {
+            if (this.scene.isActive()) {
+              GameSoundEffects.playPebbleImpact(pebble.soundKind, pebble.impactX, localX);
+            }
+          }, 310);
+        },
+        onDisconnected: () => {
+          this.showDisconnectOverlay();
+        },
+      });
+    } else {
+      this.localActor = this.createLocalActor(
+        "character_a",
+        1,
+        defaultSpawn.spawnA.x,
+        defaultSpawn.spawnA.y,
+        0x38bdf8
+      );
+      this.soloSecondaryActor = this.createLocalActor(
+        "character_b",
+        2,
+        defaultSpawn.spawnB.x,
+        defaultSpawn.spawnB.y,
+        0x2dd4bf
+      );
+      this.followCamera.follow(this.localActor.controller.getSprite(), true);
+    }
+
+    this.isRoomReady = true;
+    this.cameras.main.fadeIn(420, 3, 7, 10);
+    this.followCamera.playEntranceFraming();
+    this.showRoomTitleCard(bp.title, bp.order);
+  }
+
+  private fadeCameraOut(durationMs: number): Promise<void> {
+    return new Promise((resolve) => {
+      if (!this.scene.isActive()) {
+        resolve();
+        return;
+      }
+      let settled = false;
+      const done = () => {
+        if (settled) {
+          return;
+        }
+        settled = true;
+        resolve();
+      };
+      this.cameras.main.once(Phaser.Cameras.Scene2D.Events.FADE_OUT_COMPLETE, done);
+      this.cameras.main.fadeOut(durationMs, 3, 7, 10);
+      window.setTimeout(done, durationMs + 80);
+    });
+  }
+
+  private async handleServerRoomTransition(
+    payload: RoomTransitionPayload
+  ): Promise<void> {
+    if (
+      this.isTransitioning ||
+      payload.transitionSeq <= this.lastTransitionSeq
+    ) {
+      return;
+    }
+
+    this.isTransitioning = true;
+    this.lastTransitionSeq = payload.transitionSeq;
+
+    try {
+      await this.fadeCameraOut(240);
+      if (!this.scene.isActive()) {
+        return;
+      }
+
+      const loaded = await this.roomManager.loadRoom(payload.roomId);
+      if (!this.scene.isActive()) {
+        return;
+      }
+
+      this.currentRoomId = loaded.blueprint.roomId;
+      this.lastListenerState = null;
+      if (this.hudHeaderTitleEl) {
+        this.hudHeaderTitleEl.textContent = payload.roomTitle;
+      }
+
+      if (this.localActor) {
+        const myPos =
+          this.localActor.slot === 1 ? payload.spawnA : payload.spawnB;
+        this.localActor.isClimbing = false;
+        this.localActor.wasInWater = false;
+        this.localActor.lastSafePos = { x: myPos.x, y: myPos.y };
+        this.localActor.controller.resetPosition(myPos.x, myPos.y);
+        this.followCamera.follow(this.localActor.controller.getSprite(), true);
+      }
+
+      if (this.remotePartner) {
+        const partnerPos =
+          this.remotePartner.slot === 1 ? payload.spawnA : payload.spawnB;
+        this.remotePartner.target = null;
+        this.remotePartner.sprite.setPosition(partnerPos.x, partnerPos.y);
+      }
+
+      this.followCamera.playEntranceFraming();
+      this.cameras.main.fadeIn(360, 3, 7, 10);
+      this.showRoomTitleCard(payload.roomTitle, loaded.blueprint.order);
+    } finally {
+      this.isTransitioning = false;
+    }
+  }
+
+  private handleWorldSnapshot(snapshot: WorldSnapshot): void {
+    if (
+      snapshot.roomId !== this.currentRoomId &&
+      !this.isTransitioning
+    ) {
+      void this.handleServerRoomTransition({
+        roomId: snapshot.roomId,
+        roomTitle: snapshot.roomTitle,
+        spawnKey: "default",
+        spawnA: snapshot.checkpointPos.spawnA,
+        spawnB: snapshot.checkpointPos.spawnB,
+        transitionSeq: this.lastTransitionSeq + 1,
+      });
+      return;
+    }
+
+    if (this.hudHeaderTitleEl) {
+      this.hudHeaderTitleEl.textContent = snapshot.roomTitle;
+    }
+
+    const localX = this.localActor?.controller.getSprite().x;
+    this.roomManager.applySnapshot(snapshot, localX);
+
+    if (snapshot.listener) {
+      const lState = snapshot.listener.state;
+      const listenerRefX = localX ?? snapshot.listener.x;
+      if (lState !== this.lastListenerState) {
+        this.lastListenerState = lState;
+        this.listenerCueCooldownMs = 1600;
+        GameSoundEffects.playListenerCue(lState, snapshot.listener.x, listenerRefX);
+      } else if (
+        this.listenerCueCooldownMs <= 0 &&
+        (lState === "chasing" || lState === "listening" || lState === "sleeping")
+      ) {
+        this.listenerCueCooldownMs = lState === "chasing" ? 1300 : 3400;
+        GameSoundEffects.playListenerCue(lState, snapshot.listener.x, listenerRefX);
+      }
+    } else {
+      this.lastListenerState = null;
+    }
+
+    if (this.localActor) {
+      const myCp =
+        this.localActor.slot === 1
+          ? snapshot.checkpointPos.spawnA
+          : snapshot.checkpointPos.spawnB;
+      if (snapshot.activeCheckpointId) {
+        this.localActor.lastSafePos = { x: myCp.x, y: myCp.y };
+      }
+    }
+
+    const mySid = this.teamSession?.mySessionId;
+    const mySnapshot = snapshot.players.find((p) => p.sessionId === mySid);
+    if (this.localActor && mySnapshot) {
+      this.localActor.controller
+        .getSprite()
+        .setAlpha(mySnapshot.isHidden ? 0.52 : 1);
+    }
+
+    if (this.hudListenerEl) {
+      if (snapshot.listener) {
+        const suffix = mySnapshot?.isHidden ? " (Hidden)" : "";
+        this.hudListenerEl.textContent = `${snapshot.listener.state}${suffix}`;
+      } else {
+        this.hudListenerEl.textContent = mySnapshot?.isHidden ? "silent (Hidden)" : "none";
+      }
+    }
+
+    const remoteState = snapshot.players.find((p) => p.sessionId !== mySid);
+    if (remoteState && this.remotePartner) {
+      if (remoteState.justJumped) {
+        this.remotePartner.pendingJustJumped = true;
+      }
+      if (remoteState.justLanded) {
+        this.remotePartner.pendingJustLanded = true;
+        this.remotePartner.pendingLandingSpeed = remoteState.landingSpeed;
+      }
+      this.remotePartner.target = remoteState;
+
+      this.updatePartnerBadge(
+        remoteState.connected
+          ? "Partner: Connected"
+          : remoteState.reconnecting
+          ? "Partner: Reconnecting..."
+          : "Partner: Offline"
+      );
+    }
+
+    if (snapshot.expeditionComplete) {
+      if (!this.wasExpeditionComplete) {
+        this.wasExpeditionComplete = true;
+        GameSoundEffects.playExpeditionComplete();
+      }
+      this.showBanner("Heart Below Reached! All 10 Locations Explored.");
+    }
+  }
+
+  private updateMultiplayerFrame(delta: number, activeRoom: LoadedRoom): void {
+    if (!this.localActor || !this.gameplaySync || this.isTransitioning) {
+      return;
+    }
+
+    const bp = activeRoom.blueprint;
+    const controls = this.keyboardInput.readAll();
+    const sprite = this.localActor.controller.getSprite();
+
+    const inWater = this.isInsideAnyZone(sprite.x, sprite.y - 20, bp.waterZones);
+    const inClimbZone = this.isInsideAnyZone(
+      sprite.x,
+      sprite.y - 24,
+      bp.climbZones
+    );
+
+    if (!inClimbZone) {
+      this.localActor.isClimbing = false;
+    } else if (controls.verticalMove !== 0) {
+      this.localActor.isClimbing = true;
+    }
+
+    if (this.localActor.isClimbing && controls.movement.jumpPressed) {
+      this.localActor.isClimbing = false;
+    }
+
+    let envMode: MovementEnvironmentMode = "normal";
+    if (this.localActor.isClimbing) {
+      envMode = "climbing";
+    } else if (inWater) {
+      envMode = "swimming";
+    } else if (controls.crouchHeld) {
+      envMode = "crawling";
+    }
+
+    const motion = this.localActor.controller.update(delta, {
+      ...controls.movement,
+      environmentMode: envMode,
+    });
+
+    const surface = this.detectSurface(sprite.x, sprite.y, bp);
+    if (!this.localActor.wasInWater && inWater) {
+      GameSoundEffects.playWaterEntry(sprite.x, sprite.x);
+    }
+    this.localActor.wasInWater = inWater;
+
+    if (motion.justDoubleJumped) {
+      GameSoundEffects.playDoubleJump(sprite.x, sprite.x);
+      this.spawnDoubleJumpRipple(sprite.x, sprite.y - 4);
+    } else if (motion.justJumped) {
+      GameSoundEffects.playJump(surface, sprite.x, sprite.x);
+    }
+    if (motion.justLanded) {
+      GameSoundEffects.playLanding(surface, motion.landingSpeed, sprite.x, sprite.x);
+    }
+    if (envMode === "swimming" && (Math.abs(motion.velocityX) > 35 || Math.abs(motion.velocityY) > 35)) {
+      GameSoundEffects.playSwimStroke(sprite.x, sprite.x);
+    } else if (
+      motion.isGrounded &&
+      Math.abs(motion.velocityX) > 28 &&
+      envMode !== "crawling"
+    ) {
+      GameSoundEffects.playFootstep(
+        surface,
+        sprite.x,
+        sprite.x,
+        Math.abs(motion.velocityX) > 155,
+        false
+      );
+    }
+
+    if (controls.interactPressed) {
+      this.gameplaySync.sendInteractionRequest();
+    }
+    if (controls.throwPebblePressed) {
+      GameSoundEffects.playPebbleThrow(sprite.x, sprite.x);
+      this.gameplaySync.sendThrowPebble();
+    }
+
+    const hurtNow = this.pendingServerHurt;
+    const interactNow = this.pendingServerInteract;
+    this.pendingServerHurt = false;
+    this.pendingServerInteract = false;
+    this.lastListenerState = null;
+    this.listenerCueCooldownMs = 0;
+    this.wasExpeditionComplete = false;
+    this.localCameraFocusSlot = 1;
+    this.localDoorOpen = false;
+    this.localCheckpointId = null;
+    this.localDiscoveredSecrets.clear();
+    this.localCaretakerLine = 0;
+    SoundEngine.installGestureUnlock();
+
+    const animState = this.localActor.animator.update(delta, {
+      motion,
+      isCrawling: envMode === "crawling" && motion.isGrounded,
+      isClimbing: this.localActor.isClimbing,
+      isClimbingMoving:
+        this.localActor.isClimbing &&
+        (controls.verticalMove !== 0 || controls.movement.moveX !== 0),
+      isSwimming: envMode === "swimming",
+      hurtRequested: hurtNow,
+      interactRequested: interactNow,
+    });
+
+    if (motion.isGrounded && !inWater) {
+      this.localActor.lastSafePos = { x: sprite.x, y: sprite.y - 8 };
+    }
+    if (sprite.y > bp.pitThresholdY) {
+      this.localActor.controller.resetPosition(
+        this.localActor.lastSafePos.x,
+        this.localActor.lastSafePos.y
+      );
+    }
+
+    this.gameplaySync.sendLocalState(delta, {
+      x: sprite.x,
+      y: sprite.y,
+      vx: motion.velocityX,
+      vy: motion.velocityY,
+      facing: motion.facing,
+      isGrounded: motion.isGrounded,
+      isCrawling: envMode === "crawling" && motion.isGrounded,
+      isClimbing: this.localActor.isClimbing,
+      isSwimming: envMode === "swimming",
+      justJumped: motion.justJumped,
+      justLanded: motion.justLanded,
+      landingSpeed: motion.landingSpeed,
+      animState,
+    });
+
+    this.updateRemotePartner(delta);
+
+    this.soundEvents.update(delta, sprite.x, sprite.y, (cue) => {
+      if (Phaser.Math.Distance.Between(sprite.x, sprite.y, cue.x, cue.y) <= cue.radius) {
+        this.localActor?.animator.reactToSound({
+          direction: cue.x >= sprite.x ? 1 : -1,
+          intensity: cue.intensity,
+          wakeSleeping: cue.wakeSleeping,
+        });
+      }
+    });
+
+    if (this.hudAnimStateEl) {
+      this.hudAnimStateEl.textContent = animState;
+    }
+  }
+
+  private updateSoloFrame(delta: number, activeRoom: LoadedRoom): void {
+    if (!this.localActor || this.isTransitioning) {
+      return;
+    }
+
+    const useDualKeyboard = SettingsStore.get().localTestDualControls;
+
+    if (useDualKeyboard && this.soloSecondaryActor) {
+      const dual = this.keyboardInput.readLocalTwoPlayer();
+
+      if (dual.switchCameraPressed) {
+        this.localCameraFocusSlot = this.localCameraFocusSlot === 1 ? 2 : 1;
+        const target =
+          this.localCameraFocusSlot === 2
+            ? this.soloSecondaryActor
+            : this.localActor;
+        this.followCamera.follow(target.controller.getSprite(), false);
+        this.showBanner(`Camera following Player ${this.localCameraFocusSlot}`);
+      }
+
+      const p1Anim = this.stepLocalControlledActor(
+        this.localActor,
+        dual.player1,
+        delta,
+        activeRoom
+      );
+      this.stepLocalControlledActor(
+        this.soloSecondaryActor,
+        dual.player2,
+        delta,
+        activeRoom
+      );
+
+      if (this.hudAnimStateEl) {
+        this.hudAnimStateEl.textContent = p1Anim;
+      }
+
+      this.updateLocalCoopWorld(activeRoom, this.localActor, this.soloSecondaryActor);
+      return;
+    }
+
+    const controls = this.keyboardInput.readAll();
+
+    if (controls.switchPressed && this.soloSecondaryActor) {
+      const temp = this.localActor;
+      this.localActor = this.soloSecondaryActor;
+      this.soloSecondaryActor = temp;
+      this.followCamera.follow(this.localActor.controller.getSprite(), false);
+    }
+
+    const actors = [this.localActor, this.soloSecondaryActor].filter(
+      (a): a is LocalCharacterActor => Boolean(a)
+    );
+
+    for (const actor of actors) {
+      const isActive = actor === this.localActor;
+      const singleCtrl: SingleCharacterControls = isActive
+        ? {
+            movement: controls.movement,
+            verticalMove: controls.verticalMove,
+            crouchHeld: controls.crouchHeld,
+            interactPressed: controls.interactPressed,
+          }
+        : {
+            movement: IDLE_INPUT,
+            verticalMove: 0,
+            crouchHeld: false,
+            interactPressed: false,
+          };
+
+      const animState = this.stepLocalControlledActor(
+        actor,
+        singleCtrl,
+        delta,
+        activeRoom,
+        isActive && controls.hurtTestPressed
+      );
+
+      if (isActive && this.hudAnimStateEl) {
+        this.hudAnimStateEl.textContent = animState;
+      }
+    }
+
+    if (this.soloSecondaryActor) {
+      this.updateLocalCoopWorld(activeRoom, this.localActor, this.soloSecondaryActor);
+    }
+  }
+
+  private stepLocalControlledActor(
+    actor: LocalCharacterActor,
+    ctrl: SingleCharacterControls,
+    delta: number,
+    activeRoom: LoadedRoom,
+    hurtRequested = false
+  ) {
+    const bp = activeRoom.blueprint;
+    const sprite = actor.controller.getSprite();
+    const inWater = this.isInsideAnyZone(sprite.x, sprite.y - 20, bp.waterZones);
+    const inClimbZone = this.isInsideAnyZone(sprite.x, sprite.y - 24, bp.climbZones);
+
+    if (!inClimbZone) {
+      actor.isClimbing = false;
+    } else if (ctrl.verticalMove !== 0) {
+      actor.isClimbing = true;
+    }
+    if (actor.isClimbing && ctrl.movement.jumpPressed) {
+      actor.isClimbing = false;
+    }
+
+    const nearCrystal =
+      Math.hypot(sprite.x - bp.crystal.x, sprite.y - bp.crystal.y) <= 95;
+    const nearNpc = bp.npc
+      ? Math.hypot(sprite.x - bp.npc.x, sprite.y - bp.npc.y) <= 115
+      : false;
+
+    const triggerInteract = Boolean(
+      ctrl.interactPressed && (nearCrystal || nearNpc)
+    );
+
+    if (triggerInteract) {
+      if (nearNpc && bp.npc) {
+        activeRoom.triggerInteractionEffect("npc_talk", sprite.x);
+        GameSoundEffects.playCaretakerChime(bp.npc.x, sprite.x);
+        const lines = [
+          "Rest beneath the amber lantern, little wanderers.",
+          "Both players can hold separate floor seals at once.",
+          "Watch your footing across the ruins ahead.",
+        ];
+        this.showBanner(
+          `${bp.npc.name}: "${lines[this.localCaretakerLine % lines.length]}"`
+        );
+        this.localCaretakerLine += 1;
+      } else if (nearCrystal) {
+        activeRoom.triggerInteractionEffect("crystal_pulse", sprite.x);
+      }
+    }
+
+    const wantsCrouch = ctrl.crouchHeld && !nearCrystal && !nearNpc;
+
+    let envMode: MovementEnvironmentMode = "normal";
+    if (actor.isClimbing) {
+      envMode = "climbing";
+    } else if (inWater) {
+      envMode = "swimming";
+    } else if (wantsCrouch) {
+      envMode = "crawling";
+    }
+
+    const motion = actor.controller.update(delta, {
+      ...ctrl.movement,
+      environmentMode: envMode,
+    });
+
+    const surface = this.detectSurface(sprite.x, sprite.y, bp);
+    if (!actor.wasInWater && inWater) {
+      GameSoundEffects.playWaterEntry(sprite.x, sprite.x);
+    }
+    actor.wasInWater = inWater;
+    if (motion.justDoubleJumped) {
+      GameSoundEffects.playDoubleJump(sprite.x, sprite.x);
+      this.spawnDoubleJumpRipple(sprite.x, sprite.y - 4);
+    } else if (motion.justJumped) {
+      GameSoundEffects.playJump(surface, sprite.x, sprite.x);
+    }
+    if (motion.justLanded) {
+      GameSoundEffects.playLanding(surface, motion.landingSpeed, sprite.x, sprite.x);
+    }
+    if (
+      motion.isGrounded &&
+      Math.abs(motion.velocityX) > 28 &&
+      envMode !== "crawling"
+    ) {
+      GameSoundEffects.playFootstep(
+        surface,
+        sprite.x,
+        sprite.x,
+        Math.abs(motion.velocityX) > 155,
+        false
+      );
+    }
+
+    const animState = actor.animator.update(delta, {
+      motion,
+      isCrawling: envMode === "crawling" && motion.isGrounded,
+      isClimbing: actor.isClimbing,
+      isClimbingMoving:
+        actor.isClimbing &&
+        (ctrl.verticalMove !== 0 || ctrl.movement.moveX !== 0),
+      isSwimming: envMode === "swimming",
+      hurtRequested,
+      interactRequested: triggerInteract,
+    });
+
+    if (motion.isGrounded && !inWater) {
+      actor.lastSafePos = { x: sprite.x, y: sprite.y - 8 };
+    }
+    if (sprite.y > bp.pitThresholdY) {
+      actor.controller.resetPosition(actor.lastSafePos.x, actor.lastSafePos.y);
+    }
+
+    return animState;
+  }
+
+  private updateLocalCoopWorld(
+    activeRoom: LoadedRoom,
+    p1: LocalCharacterActor,
+    p2: LocalCharacterActor
+  ): void {
+    const bp = activeRoom.blueprint;
+    const s1 = p1.controller.getSprite();
+    const s2 = p2.controller.getSprite();
+
+    const onPlate = (
+      sx: number,
+      sy: number,
+      plate: { x: number; y: number; width: number; height: number }
+    ) =>
+      Math.abs(sx - plate.x) <= plate.width * 0.55 &&
+      Math.abs(sy - (plate.y + plate.height)) <= 28;
+
+    const [pA, pB] = bp.plates;
+    const plateA = onPlate(s1.x, s1.y, pA) || onPlate(s2.x, s2.y, pA);
+    const plateB = onPlate(s1.x, s1.y, pB) || onPlate(s2.x, s2.y, pB);
+    if (plateA && plateB && !this.localDoorOpen) {
+      this.localDoorOpen = true;
+      this.showBanner("Ancient Seal Unlatched!");
+    }
+
+    for (const cp of bp.checkpoints) {
+      if (this.localCheckpointId === cp.id) {
+        continue;
+      }
+      if (
+        (Math.abs(s1.x - cp.x) <= 44 && Math.abs(s1.y - cp.y) <= 54) ||
+        (Math.abs(s2.x - cp.x) <= 44 && Math.abs(s2.y - cp.y) <= 54)
+      ) {
+        this.localCheckpointId = cp.id;
+        GameSoundEffects.playCheckpointLit(cp.x, s1.x);
+        this.showBanner("Sanctuary Checkpoint Lit");
+      }
+    }
+
+    for (const sec of bp.secretPaths) {
+      if (this.localDiscoveredSecrets.has(sec.id)) {
+        continue;
+      }
+      const inSec = (sx: number, sy: number) =>
+        sx >= sec.x &&
+        sx <= sec.x + sec.width &&
+        sy >= sec.y &&
+        sy <= sec.y + sec.height + 24;
+      if (inSec(s1.x, s1.y) || inSec(s2.x, s2.y)) {
+        this.localDiscoveredSecrets.add(sec.id);
+        this.showBanner("Secret Path Discovered");
+      }
+    }
+
+    const exitTr = bp.transitions.find((t) => t.id === "exit_portal");
+    const inPortal = (
+      sx: number,
+      sy: number,
+      t: { x: number; y: number; width: number; height: number }
+    ) => Math.abs(sx - t.x) <= t.width * 0.65 && sy >= t.y && sy <= t.y + t.height + 24;
+
+    const dummySnap: WorldSnapshot = {
+      serverTime: Date.now(),
+      roomId: bp.roomId,
+      roomOrder: bp.order,
+      roomTitle: bp.title,
+      players: [
+        {
+          slot: 1,
+          sessionId: "local_p1",
+          characterId: p1.id,
+          connected: true,
+          reconnecting: false,
+          x: s1.x,
+          y: s1.y,
+          vx: 0,
+          vy: 0,
+          facing: 1,
+          isGrounded: true,
+          isCrawling: false,
+          isClimbing: p1.isClimbing,
+          isSwimming: false,
+          isHidden: false,
+          justJumped: false,
+          justLanded: false,
+          landingSpeed: 0,
+          animState: "idle",
+          atExitGate: Boolean(
+            exitTr && (!exitTr.requiresDoor || this.localDoorOpen) && inPortal(s1.x, s1.y, exitTr)
+          ),
+        },
+        {
+          slot: 2,
+          sessionId: "local_p2",
+          characterId: p2.id,
+          connected: true,
+          reconnecting: false,
+          x: s2.x,
+          y: s2.y,
+          vx: 0,
+          vy: 0,
+          facing: 1,
+          isGrounded: true,
+          isCrawling: false,
+          isClimbing: p2.isClimbing,
+          isSwimming: false,
+          isHidden: false,
+          justJumped: false,
+          justLanded: false,
+          landingSpeed: 0,
+          animState: "idle",
+          atExitGate: Boolean(
+            exitTr && (!exitTr.requiresDoor || this.localDoorOpen) && inPortal(s2.x, s2.y, exitTr)
+          ),
+        },
+      ],
+      plates: { plateA, plateB },
+      doorOpen: this.localDoorOpen,
+      crystalActive: true,
+      activeCheckpointId: this.localCheckpointId,
+      checkpointPos: bp.spawns.default,
+      discoveredSecrets: Array.from(this.localDiscoveredSecrets),
+      enemies: [],
+      listener: null,
+      expeditionComplete: false,
+    };
+
+    activeRoom.objectsView.applySnapshot(dummySnap, s1.x);
+
+    for (const tr of bp.transitions) {
+      if (tr.requiresDoor && !this.localDoorOpen) {
+        continue;
+      }
+      if (inPortal(s1.x, s1.y, tr) && inPortal(s2.x, s2.y, tr)) {
+        void this.transitionLocalRoom(tr.targetRoomId, tr.targetSpawnKey);
+        break;
+      }
+    }
+  }
+
+  private async transitionLocalRoom(
+    targetRoomId: string,
+    spawnKey: string
+  ): Promise<void> {
+    if (this.isTransitioning) {
+      return;
+    }
+    this.isTransitioning = true;
+    try {
+      await this.fadeCameraOut(240);
+      if (!this.scene.isActive()) {
+        return;
+      }
+      const loaded = await this.roomManager.loadRoom(targetRoomId);
+      if (!this.scene.isActive()) {
+        return;
+      }
+      this.currentRoomId = loaded.blueprint.roomId;
+      this.localDoorOpen = false;
+      this.localCheckpointId = null;
+      this.localDiscoveredSecrets.clear();
+      this.localCaretakerLine = 0;
+
+      if (this.hudHeaderTitleEl) {
+        this.hudHeaderTitleEl.textContent = loaded.blueprint.title;
+      }
+
+      const spawn =
+        loaded.blueprint.spawns[spawnKey] ?? loaded.blueprint.spawns.default;
+      if (this.localActor) {
+        this.localActor.isClimbing = false;
+        this.localActor.wasInWater = false;
+        this.localActor.lastSafePos = { x: spawn.spawnA.x, y: spawn.spawnA.y };
+        this.localActor.controller.resetPosition(spawn.spawnA.x, spawn.spawnA.y);
+      }
+      if (this.soloSecondaryActor) {
+        this.soloSecondaryActor.isClimbing = false;
+        this.soloSecondaryActor.wasInWater = false;
+        this.soloSecondaryActor.lastSafePos = { x: spawn.spawnB.x, y: spawn.spawnB.y };
+        this.soloSecondaryActor.controller.resetPosition(spawn.spawnB.x, spawn.spawnB.y);
+      }
+
+      const focusActor =
+        this.localCameraFocusSlot === 2 && this.soloSecondaryActor
+          ? this.soloSecondaryActor
+          : this.localActor;
+      if (focusActor) {
+        this.followCamera.follow(focusActor.controller.getSprite(), true);
+      }
+
+      this.followCamera.playEntranceFraming();
+      this.cameras.main.fadeIn(360, 3, 7, 10);
+      this.showRoomTitleCard(loaded.blueprint.title, loaded.blueprint.order);
+    } finally {
+      this.isTransitioning = false;
+    }
+  }
+
+  private updateRemotePartner(deltaMs: number): void {
+    const partner = this.remotePartner;
+    if (!partner || !partner.target) {
+      return;
+    }
+
+    const t = partner.target;
+    partner.sprite.setAlpha(!t.connected ? 0.45 : t.isHidden ? 0.52 : 1);
+
+    const lerp = Math.min(1, (deltaMs / 1000) * 16);
+    const nextX = Phaser.Math.Linear(partner.sprite.x, t.x, lerp);
+    const nextY = Phaser.Math.Linear(partner.sprite.y, t.y, lerp);
+    partner.sprite.setPosition(nextX, nextY);
+
+    const isRemoteDoubleJump =
+      partner.pendingJustJumped &&
+      !t.isGrounded &&
+      (t.animState === "rising" ||
+        t.animState === "falling" ||
+        t.animState === "jump_takeoff");
+
+    const motion: PlayerMotionState = {
+      isGrounded: t.isGrounded,
+      isFalling: !t.isGrounded && t.vy > 40,
+      justLanded: partner.pendingJustLanded,
+      justJumped: partner.pendingJustJumped,
+      justDoubleJumped: isRemoteDoubleJump,
+      landingSpeed: partner.pendingLandingSpeed,
+      fallDistance: 0,
+      facing: t.facing,
+      velocityX: t.vx,
+      velocityY: t.vy,
+    };
+
+    const activeBp = this.roomManager.getActiveRoom()?.blueprint;
+    const localX = this.localActor?.controller.getSprite().x ?? t.x;
+    const partnerSurface = activeBp
+      ? this.detectSurface(t.x, t.y, activeBp)
+      : "stone";
+
+    if (isRemoteDoubleJump) {
+      GameSoundEffects.playDoubleJump(t.x, localX);
+      this.spawnDoubleJumpRipple(partner.sprite.x, partner.sprite.y - 4);
+    } else if (partner.pendingJustJumped) {
+      GameSoundEffects.playJump(partnerSurface, t.x, localX);
+    }
+    if (partner.pendingJustLanded) {
+      GameSoundEffects.playLanding(
+        partnerSurface,
+        partner.pendingLandingSpeed,
+        t.x,
+        localX
+      );
+    }
+    if (t.isGrounded && Math.abs(t.vx) > 28 && !t.isCrawling && t.connected) {
+      GameSoundEffects.playFootstep(
+        partnerSurface,
+        t.x,
+        localX,
+        Math.abs(t.vx) > 155,
+        true
+      );
+    }
+
+    partner.pendingJustJumped = false;
+    partner.pendingJustLanded = false;
+    partner.pendingLandingSpeed = 0;
+
+    partner.animator.update(deltaMs, {
+      motion,
+      isCrawling: t.isCrawling,
+      isClimbing: t.isClimbing,
+      isClimbingMoving:
+        t.isClimbing && (Math.abs(t.vx) > 4 || Math.abs(t.vy) > 4),
+      isSwimming: t.isSwimming,
+      hurtRequested: t.animState === "hurt",
+      interactRequested: t.animState === "interaction",
+    });
+  }
+
+  private createLocalActor(
+    id: CharacterSlotId,
+    slot: 1 | 2,
+    x: number,
+    y: number,
+    auraColor: number
+  ): LocalCharacterActor {
+    const manifest = resolveCharacterManifest(this, id);
+    const auraTint = manifest.useEmbeddedArtwork
+      ? id === "character_a"
+        ? 0xf59e0b
+        : 0xbae6fd
+      : auraColor;
+    const auraAlpha = manifest.useEmbeddedArtwork ? 0.08 : 0.14;
+
+    const aura = this.add.circle(x, y - 24, 34, auraTint, auraAlpha).setDepth(9);
+    const sprite = this.physics.add.sprite(x, y, manifest.spritesheetKey, 0);
+    sprite.setOrigin(0.5, 1);
+    sprite.setDepth(10);
+
+    const body = sprite.body as Phaser.Physics.Arcade.Body;
+    body.setSize(32, 48);
+    body.setOffset(manifest.bodyOffsetX ?? 16, manifest.bodyOffsetY ?? 14);
+
+    this.collision.bindCharacter(sprite);
+
+    const controller = new PlayerController(sprite);
+    const animator = new CharacterAnimator(this, sprite, aura, manifest);
+
+    return {
+      id,
+      slot,
+      controller,
+      animator,
+      isClimbing: false,
+      wasInWater: false,
+      lastSafePos: { x, y },
+    };
+  }
+
+  private createRemotePartner(
+    id: CharacterSlotId,
+    slot: 1 | 2,
+    x: number,
+    y: number,
+    auraColor: number
+  ): RemotePartnerActor {
+    const manifest = resolveCharacterManifest(this, id);
+    const auraTint = manifest.useEmbeddedArtwork
+      ? id === "character_a"
+        ? 0xf59e0b
+        : 0xbae6fd
+      : auraColor;
+    const auraAlpha = manifest.useEmbeddedArtwork ? 0.07 : 0.12;
+
+    const aura = this.add.circle(x, y - 24, 34, auraTint, auraAlpha).setDepth(8);
+    const sprite = this.physics.add.sprite(x, y, manifest.spritesheetKey, 0);
+    sprite.setOrigin(0.5, 1);
+    sprite.setDepth(9);
+
+    const body = sprite.body as Phaser.Physics.Arcade.Body;
+    body.setAllowGravity(false);
+    body.setImmovable(true);
+
+    const animator = new CharacterAnimator(this, sprite, aura, manifest);
+
+    return {
+      id,
+      slot,
+      sprite,
+      animator,
+      target: null,
+      pendingJustJumped: false,
+      pendingJustLanded: false,
+      pendingLandingSpeed: 0,
+    };
+  }
+
+  private spawnDoubleJumpRipple(x: number, y: number): void {
+    const ring = this.add
+      .ellipse(x, y, 22, 8, 0x67e8f9, 0.25)
+      .setStrokeStyle(1.6, 0x99f6e4, 0.85)
+      .setDepth(8);
+    this.tweens.add({
+      targets: ring,
+      scaleX: 2.1,
+      scaleY: 1.5,
+      alpha: 0,
+      duration: 280,
+      ease: "Quad.easeOut",
+      onComplete: () => ring.destroy(),
+    });
+  }
+
+  private detectSurface(x: number, y: number, bp: RoomBlueprint): SurfaceKind {
+    if (this.isInsideAnyZone(x, y - 10, bp.waterZones)) {
+      return "water";
+    }
+    if (this.isInsideAnyZone(x, y, bp.metalZones)) {
+      return "metal";
+    }
+    if (bp.roomId === "room_02" && y <= 635) {
+      return "wood";
+    }
+    const standingCollider = bp.colliders.find(
+      (c) =>
+        x >= c.left - 8 &&
+        x <= c.left + c.width + 8 &&
+        Math.abs(y - c.top) <= 16
+    );
+    if (standingCollider?.mossyTop) {
+      return "moss";
+    }
+    return "stone";
+  }
+
+  private isInsideAnyZone(x: number, y: number, zones: RectBounds[]): boolean {
+    return zones.some(
+      (z) => x >= z.x && x <= z.x + z.width && y >= z.y && y <= z.y + z.height
+    );
+  }
+
+  private createHud(title: string, isMultiplayer: boolean): void {
+    const root = document.createElement("div");
+    root.style.position = "fixed";
+    root.style.inset = "0";
+    root.style.pointerEvents = "none";
+    root.style.zIndex = "25";
+    root.style.padding = "14px 16px";
+    root.style.display = "flex";
+    root.style.flexDirection = "column";
+    root.style.justifyContent = "space-between";
+    root.style.fontFamily = 'system-ui, -apple-system, "Segoe UI", sans-serif';
+
+    const partnerPill = isMultiplayer
+      ? `<div class="echoes-status-pill"><span class="echoes-status-value" data-hud="partner">Partner: Connected</span></div>
+         <div class="echoes-status-pill"><span>Listener:</span><span class="echoes-status-value" style="font-family:monospace;" data-hud="listener">sleeping</span></div>`
+      : "";
+
+    const controlsText = isMultiplayer
+      ? "A/D: Move &bull; W/Space: Jump &bull; S/Down: Crawl &bull; E: Crystal / Talk &bull; F: Throw Pebble &bull; Root Alcoves: Hide"
+      : SettingsStore.get().localTestDualControls
+      ? "LOCAL 2P TEST &bull; P1: A/D Move, W Jump, S Crouch/Interact &bull; P2: H/K Move, U Jump, J Crouch/Interact &bull; Tab: Camera"
+      : "A/D: Move &bull; W/Space: Jump &bull; S: Crawl &bull; E: Interact &bull; H: Hurt &bull; Tab: Switch";
+
+    root.innerHTML = `
+      <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;flex-wrap:wrap;">
+        <div style="display:flex;gap:8px;flex-wrap:wrap;pointer-events:auto;">
+          <div class="echoes-status-pill">
+            <span class="echoes-status-dot is-connected"></span>
+            <span class="echoes-status-value" data-hud="title">${title}</span>
+          </div>
+          <div class="echoes-status-pill">
+            <span>Anim:</span>
+            <span class="echoes-status-value" style="font-family:monospace;" data-hud="anim">idle</span>
+          </div>
+          ${partnerPill}
+        </div>
+
+        <div style="display:flex;gap:8px;pointer-events:auto;">
+          <button type="button" class="echoes-corner-back" style="position:static;" data-hud="audio-btn">
+            Audio
+          </button>
+          <button type="button" class="echoes-corner-back" style="position:static;" data-hud="menu">
+            Leave Match
+          </button>
+        </div>
+      </div>
+
+      <div style="position:fixed;top:22%;left:50%;transform:translateX(-50%);pointer-events:none;text-align:center;opacity:0;transition:opacity 420ms ease;" data-hud="title-card">
+        <div style="font-size:11px;letter-spacing:0.28em;text-transform:uppercase;color:rgba(153,246,228,0.72);margin-bottom:4px;">Location Discovered</div>
+        <div style="font-size:24px;font-weight:600;letter-spacing:0.16em;color:#e6feff;text-shadow:0 2px 16px rgba(4,12,18,0.9);" data-hud="title-card-text"></div>
+      </div>
+
+      <div style="display:flex;flex-direction:column;align-items:center;gap:8px;">
+        <div class="echoes-status-pill" data-hud="banner" hidden style="border-color:rgba(94,234,212,0.75);color:#e6feff;"></div>
+        <div class="echoes-status-pill" style="font-size:12px;opacity:0.92;text-align:center;">
+          ${controlsText}
+        </div>
+      </div>
+
+      <div class="echoes-modal-backdrop" data-hud="audio-modal" hidden>
+        <section class="echoes-modal">
+          <h2 class="echoes-modal-title">Audio Mixer</h2>
+          <p class="echoes-modal-subtitle">Adjust Music, Sound Effects, and Cavern Ambience.</p>
+
+          <div class="echoes-setting-row">
+            <div class="echoes-setting-header">
+              <span>Master Volume</span>
+              <span class="echoes-status-value" data-hud="mix-master-val">75%</span>
+            </div>
+            <input class="echoes-range" type="range" min="0" max="100" data-hud="mix-master" />
+          </div>
+          <div class="echoes-setting-row">
+            <div class="echoes-setting-header">
+              <span>Music</span>
+              <span class="echoes-status-value" data-hud="mix-music-val">70%</span>
+            </div>
+            <input class="echoes-range" type="range" min="0" max="100" data-hud="mix-music" />
+          </div>
+          <div class="echoes-setting-row">
+            <div class="echoes-setting-header">
+              <span>Sound Effects</span>
+              <span class="echoes-status-value" data-hud="mix-sfx-val">85%</span>
+            </div>
+            <input class="echoes-range" type="range" min="0" max="100" data-hud="mix-sfx" />
+          </div>
+          <div class="echoes-setting-row">
+            <div class="echoes-setting-header">
+              <span>Ambience</span>
+              <span class="echoes-status-value" data-hud="mix-amb-val">75%</span>
+            </div>
+            <input class="echoes-range" type="range" min="0" max="100" data-hud="mix-amb" />
+          </div>
+          <div class="echoes-setting-row">
+            <div class="echoes-setting-header">
+              <span>Mute All</span>
+              <button type="button" class="echoes-toggle-btn" data-hud="mix-mute">Off</button>
+            </div>
+          </div>
+          <div class="echoes-modal-actions">
+            <button type="button" class="echoes-btn echoes-btn-secondary" data-hud="audio-close">
+              Close
+            </button>
+          </div>
+        </section>
+      </div>
+
+      <div class="echoes-modal-backdrop" data-hud="reconnect-modal" hidden>
+        <section class="echoes-modal" style="text-align:center;">
+          <h2 class="echoes-modal-title">Connection Lost</h2>
+          <p class="echoes-modal-subtitle">
+            Temporary network interruption detected. Reconnect within 20 seconds to resume your team chamber.
+          </p>
+          <div class="echoes-waiting-actions">
+            <button type="button" class="echoes-btn echoes-btn-primary" data-hud="reconnect-btn">
+              RECONNECT
+            </button>
+            <button type="button" class="echoes-btn echoes-btn-secondary" data-hud="reconnect-exit-btn">
+              Main Menu
+            </button>
+          </div>
+        </section>
+      </div>
+    `;
+
+    document.body.appendChild(root);
+    this.hudRoot = root;
+    this.hudHeaderTitleEl = root.querySelector('[data-hud="title"]');
+    this.hudAnimStateEl = root.querySelector('[data-hud="anim"]');
+    this.hudListenerEl = root.querySelector('[data-hud="listener"]');
+    this.hudPartnerBadgeEl = root.querySelector('[data-hud="partner"]');
+    this.hudBannerEl = root.querySelector('[data-hud="banner"]');
+    this.hudTitleCardEl = root.querySelector('[data-hud="title-card"]');
+    this.audioModalEl = root.querySelector('[data-hud="audio-modal"]');
+    this.reconnectOverlayEl = root.querySelector('[data-hud="reconnect-modal"]');
+    this.reconnectBtnEl = root.querySelector('[data-hud="reconnect-btn"]');
+
+    root.querySelector('[data-hud="audio-btn"]')?.addEventListener("click", () => {
+      if (this.audioModalEl) {
+        this.audioModalEl.hidden = false;
+      }
+    });
+    root.querySelector('[data-hud="audio-close"]')?.addEventListener("click", () => {
+      if (this.audioModalEl) {
+        this.audioModalEl.hidden = true;
+      }
+    });
+    this.bindInGameAudioMixer(root);
+
+    root.querySelector('[data-hud="menu"]')?.addEventListener("click", () => {
+      void this.exitToMenu();
+    });
+    root
+      .querySelector('[data-hud="reconnect-exit-btn"]')
+      ?.addEventListener("click", () => {
+        void this.exitToMenu();
+      });
+    this.reconnectBtnEl?.addEventListener("click", () => {
+      void this.attemptMidGameReconnect();
+    });
+  }
+
+  private updatePartnerBadge(text: string): void {
+    if (this.hudPartnerBadgeEl) {
+      this.hudPartnerBadgeEl.textContent = text;
+    }
+  }
+
+  private showBanner(message: string): void {
+    if (!this.hudBannerEl) {
+      return;
+    }
+    this.hudBannerEl.textContent = message;
+    this.hudBannerEl.hidden = false;
+
+    if (this.bannerTimer !== null) {
+      window.clearTimeout(this.bannerTimer);
+    }
+    this.bannerTimer = window.setTimeout(() => {
+      if (this.hudBannerEl) {
+        this.hudBannerEl.hidden = true;
+      }
+      this.bannerTimer = null;
+    }, 3600);
+  }
+
+  private showRoomTitleCard(roomTitle: string, roomOrder = 1): void {
+    GameSoundEffects.playTitleReveal(roomOrder);
+    if (!this.hudTitleCardEl) {
+      return;
+    }
+    const textEl = this.hudTitleCardEl.querySelector('[data-hud="title-card-text"]');
+    if (textEl) {
+      textEl.textContent = roomTitle;
+    }
+    this.hudTitleCardEl.style.opacity = "1";
+    if (this.titleCardTimer !== null) {
+      window.clearTimeout(this.titleCardTimer);
+    }
+    this.titleCardTimer = window.setTimeout(() => {
+      if (this.hudTitleCardEl) {
+        this.hudTitleCardEl.style.opacity = "0";
+      }
+      this.titleCardTimer = null;
+    }, 2200);
+  }
+
+  private showDisconnectOverlay(): void {
+    if (this.reconnectOverlayEl) {
+      this.reconnectOverlayEl.hidden = false;
+    }
+  }
+
+  private async attemptMidGameReconnect(): Promise<void> {
+    if (!this.reconnectBtnEl) {
+      return;
+    }
+    this.reconnectBtnEl.disabled = true;
+    this.reconnectBtnEl.textContent = "RECONNECTING...";
+
+    const connection = new ServerConnection();
+    const reconnected = await TeamSession.tryReconnect(
+      connection,
+      this.teamSession?.reconnectionToken
+    );
+
+    if (!this.scene.isActive()) {
+      return;
+    }
+
+    if (!reconnected) {
+      this.reconnectBtnEl.disabled = false;
+      this.reconnectBtnEl.textContent = "RECONNECT";
+      this.showBanner("Reconnection window expired. Please return to Main Menu.");
+      return;
+    }
+
+    this.gameplaySync?.markIntentionalLeave();
+    this.gameplaySync?.dispose();
+    this.gameplaySync = null;
+
+    this.scene.restart({
+      teamSession: reconnected,
+      expedition: this.expeditionData ?? undefined,
+      roomId: this.currentRoomId,
+    });
+  }
+
+  private async exitToMenu(): Promise<void> {
+    this.gameplaySync?.markIntentionalLeave();
+    this.gameplaySync?.dispose();
+    this.gameplaySync = null;
+
+    if (this.teamSession) {
+      const session = this.teamSession;
+      this.teamSession = null;
+      await session.leave();
+    }
+    this.scene.start("MainMenuScene");
+  }
+
+  private handleResize(gameSize: Phaser.Structs.Size): void {
+    this.followCamera?.handleResize(gameSize.width, gameSize.height);
+  }
+
+  private cleanup(): void {
+    this.scale.off("resize", this.handleResize, this);
+    if (this.bannerTimer !== null) {
+      window.clearTimeout(this.bannerTimer);
+      this.bannerTimer = null;
+    }
+    if (this.titleCardTimer !== null) {
+      window.clearTimeout(this.titleCardTimer);
+      this.titleCardTimer = null;
+    }
+
+    this.gameplaySync?.dispose();
+    this.gameplaySync = null;
+    this.followCamera?.destroy();
+    this.roomManager?.unloadActiveRoom();
+    this.roomAudio?.destroy();
+    this.soundEvents?.destroy();
+
+    this.localActor?.animator.destroy();
+    this.localActor = null;
+    this.remotePartner?.animator.destroy();
+    this.remotePartner = null;
+    this.soloSecondaryActor?.animator.destroy();
+    this.soloSecondaryActor = null;
+
+    if (this.teamSession) {
+      void this.teamSession.leave();
+      this.teamSession = null;
+    }
+
+    this.hudRoot?.remove();
+    this.hudRoot = null;
+    this.unsubscribeAudioSettings?.();
+    this.unsubscribeAudioSettings = null;
+  }
+
+  private bindInGameAudioMixer(root: HTMLDivElement): void {
+    const masterIn = root.querySelector<HTMLInputElement>('[data-hud="mix-master"]');
+    const musicIn = root.querySelector<HTMLInputElement>('[data-hud="mix-music"]');
+    const sfxIn = root.querySelector<HTMLInputElement>('[data-hud="mix-sfx"]');
+    const ambIn = root.querySelector<HTMLInputElement>('[data-hud="mix-amb"]');
+    const masterVal = root.querySelector<HTMLSpanElement>('[data-hud="mix-master-val"]');
+    const musicVal = root.querySelector<HTMLSpanElement>('[data-hud="mix-music-val"]');
+    const sfxVal = root.querySelector<HTMLSpanElement>('[data-hud="mix-sfx-val"]');
+    const ambVal = root.querySelector<HTMLSpanElement>('[data-hud="mix-amb-val"]');
+    const muteBtn = root.querySelector<HTMLButtonElement>('[data-hud="mix-mute"]');
+
+    const sync = () => {
+      const s = SettingsStore.get();
+      if (masterIn) masterIn.value = String(s.masterVolume);
+      if (musicIn) musicIn.value = String(s.musicVolume);
+      if (sfxIn) sfxIn.value = String(s.sfxVolume);
+      if (ambIn) ambIn.value = String(s.ambienceVolume);
+      if (masterVal) masterVal.textContent = `${s.masterVolume}%`;
+      if (musicVal) musicVal.textContent = `${s.musicVolume}%`;
+      if (sfxVal) sfxVal.textContent = `${s.sfxVolume}%`;
+      if (ambVal) ambVal.textContent = `${s.ambienceVolume}%`;
+      if (muteBtn) {
+        muteBtn.textContent = s.muted ? "On" : "Off";
+        muteBtn.classList.toggle("is-active", s.muted);
+      }
+    };
+
+    masterIn?.addEventListener("input", () =>
+      SettingsStore.update({ masterVolume: Number(masterIn.value) })
+    );
+    musicIn?.addEventListener("input", () =>
+      SettingsStore.update({ musicVolume: Number(musicIn.value) })
+    );
+    sfxIn?.addEventListener("input", () =>
+      SettingsStore.update({ sfxVolume: Number(sfxIn.value) })
+    );
+    ambIn?.addEventListener("input", () =>
+      SettingsStore.update({ ambienceVolume: Number(ambIn.value) })
+    );
+    muteBtn?.addEventListener("click", () => {
+      const s = SettingsStore.get();
+      SettingsStore.update({ muted: !s.muted });
+    });
+
+    sync();
+    this.unsubscribeAudioSettings = SettingsStore.subscribe(sync);
+  }
+}
