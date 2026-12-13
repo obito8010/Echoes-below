@@ -299,6 +299,34 @@ export class RoomManager {
       );
     }
 
+    // Region-distinct silhouettes & environmental storytelling landmarks (Passage & Overgrowth)
+    if (blueprint.regionId === "forgotten_passage") {
+      const passageGfx = this.scene.add.graphics().setDepth(-8);
+      for (const ax of [520, 1280, 1960]) {
+        passageGfx.lineStyle(3, 0x27474c, 0.52);
+        passageGfx.strokeRoundedRect(ax - 75, 470, 150, 290, { tl: 72, tr: 72, bl: 0, br: 0 });
+        passageGfx.lineStyle(1.5, 0x5eead4, 0.2);
+        passageGfx.lineBetween(ax - 42, 474, ax - 48, 560);
+        passageGfx.lineBetween(ax + 38, 476, ax + 44, 590);
+      }
+      owned.push(passageGfx);
+    } else if (blueprint.regionId === "overgrowth") {
+      const canopyGfx = this.scene.add.graphics().setDepth(-8);
+      for (let rx = 240; rx < worldWidth - 180; rx += 320) {
+        canopyGfx.fillStyle(0x0a2e25, 0.55);
+        canopyGfx.fillRect(rx - 22, 0, 44, 240);
+        canopyGfx.lineStyle(2.5, 0x34d399, 0.34);
+        canopyGfx.lineBetween(rx - 14, 140, rx - 32, 310);
+        canopyGfx.lineBetween(rx + 12, 160, rx + 26, 290);
+      }
+      // Subtle emerald light shafts descending onto canopy bridges
+      for (const lx of [560, 1050, 1450]) {
+        canopyGfx.fillStyle(0x34d399, 0.05);
+        canopyGfx.fillTriangle(lx - 45, 0, lx + 45, 0, lx + 120, 760);
+      }
+      owned.push(canopyGfx);
+    }
+
     const stone = this.scene.add.graphics().setDepth(2);
     for (const c of blueprint.colliders) {
       stone.fillStyle(theme.stoneFill, 1);

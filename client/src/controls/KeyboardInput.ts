@@ -12,6 +12,7 @@ export type ExtendedControlsSnapshot = {
   hurtTestPressed: boolean;
   soundTestPressed: boolean;
   switchPressed: boolean;
+  mapTogglePressed: boolean;
 };
 
 export type SingleCharacterControls = {
@@ -26,6 +27,7 @@ export type DualPlayerControlsSnapshot = {
   player1: SingleCharacterControls;
   player2: SingleCharacterControls;
   switchCameraPressed: boolean;
+  mapTogglePressed: boolean;
 };
 
 /**
@@ -47,6 +49,7 @@ export class KeyboardInput {
   private readonly hurtKey: Phaser.Input.Keyboard.Key;
   private readonly soundKey: Phaser.Input.Keyboard.Key;
   private readonly switchKey: Phaser.Input.Keyboard.Key;
+  private readonly mapKey: Phaser.Input.Keyboard.Key;
   private readonly hP2LeftKey: Phaser.Input.Keyboard.Key;
   private readonly kP2RightKey: Phaser.Input.Keyboard.Key;
   private readonly uP2JumpKey: Phaser.Input.Keyboard.Key;
@@ -77,6 +80,7 @@ export class KeyboardInput {
     this.hurtKey = keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.H);
     this.soundKey = keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.C);
     this.switchKey = keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.TAB);
+    this.mapKey = keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.M);
     this.hP2LeftKey = this.hurtKey;
     this.kP2RightKey = keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.K);
     this.uP2JumpKey = keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.U);
@@ -140,6 +144,7 @@ export class KeyboardInput {
       hurtTestPressed: Phaser.Input.Keyboard.JustDown(this.hurtKey),
       soundTestPressed: Phaser.Input.Keyboard.JustDown(this.soundKey),
       switchPressed: Phaser.Input.Keyboard.JustDown(this.switchKey),
+      mapTogglePressed: Phaser.Input.Keyboard.JustDown(this.mapKey),
     };
   }
 
@@ -208,6 +213,7 @@ export class KeyboardInput {
         interactPressed: Phaser.Input.Keyboard.JustDown(this.jP2ActionKey),
       },
       switchCameraPressed: Phaser.Input.Keyboard.JustDown(this.switchKey),
+      mapTogglePressed: Phaser.Input.Keyboard.JustDown(this.mapKey),
     };
   }
 }

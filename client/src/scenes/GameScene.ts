@@ -31,6 +31,7 @@ import {
 import { ServerConnection } from "../network/ServerConnection";
 import { PlatformCollision } from "../physics/PlatformCollision";
 import { SettingsStore } from "../ui/SettingsStore";
+import { WorldMapOverlay } from "../ui/WorldMapOverlay";
 
 type GameSceneData = {
   teamSession?: TeamSession;
@@ -106,7 +107,10 @@ export class GameScene extends Phaser.Scene {
   private localOpenedFlags = new Set<string>();
   private localOpenDoors = new Set<string>();
   private localActivatedShelters = new Set<string>();
+  private localExploredTransitions = new Set<string>();
   private localCaretakerLine = 0;
+  private latestWorldSnapshot: WorldSnapshot | null = null;
+  private worldMapOverlay: WorldMapOverlay | null = null;
 
   // HUD & overlays
   private hudRoot: HTMLDivElement | null = null;
@@ -114,6 +118,7 @@ export class GameScene extends Phaser.Scene {
   private hudAnimStateEl: HTMLSpanElement | null = null;
   private hudListenerEl: HTMLSpanElement | null = null;
   private hudPartnerBadgeEl: HTMLSpanElement | null = null;
+  private hudPromptEl: HTMLDivElement | null = null;
   private hudBannerEl: HTMLDivElement | null = null;
   private hudTitleCardEl: HTMLDivElement | null = null;
   private audioModalEl: HTMLDivElement | null = null;
@@ -149,6 +154,12 @@ export class GameScene extends Phaser.Scene {
     this.localDoorOpen = false;
     this.localCheckpointId = null;
     this.localDiscoveredSecrets.clear();
+    this.localDiscoveredRegions = new Set<string>(["awakening"]);
+    this.localOpenedFlags.clear();
+    this.localOpenDoors.clear();
+    this.localActivatedShelters.clear();
+    this.localExploredTransitions.clear();
+    this.latestWorldSnapshot = null;
     this.localCaretakerLine = 0;
     SoundEngine.installGestureUnlock();
 
@@ -166,6 +177,9 @@ export class GameScene extends Phaser.Scene {
 
     const isMultiplayer = Boolean(this.teamSession && this.expeditionData);
     this.createHud("Loading...", isMultiplayer);
+    this.worldMapOverlay = new WorldMapOverlay(() => {
+      this.worldMapOverlay?.setOpen(false);
+    });
 
     void this.initializeWorld(isMultiplayer);
 
@@ -458,8 +472,12 @@ export class GameScene extends Phaser.Scene {
       this.hudHeaderTitleEl.textContent = snapshot.roomTitle;
     }
 
+    this.latestWorldSnapshot = snapshot;
     const localX = this.localActor?.controller.getSprite().x;
     this.roomManager.applySnapshot(snapshot, localX);
+    if (this.worldMapOverlay?.isOpen()) {
+      this.worldMapOverlay.render(snapshot);
+    }
 
     if (snapshot.listener) {
       const lState = snapshot.listener.state;
@@ -542,6 +560,9 @@ export class GameScene extends Phaser.Scene {
 
     const bp = activeRoom.blueprint;
     const controls = this.keyboardInput.readAll();
+    if (controls.mapTogglePressed) {
+      this.toggleWorldMap();
+    }
     const sprite = this.localActor.controller.getSprite();
 
     const inWater = this.isInsideAnyZone(sprite.x, sprite.y - 20, bp.waterZones);
@@ -663,6 +684,19 @@ export class GameScene extends Phaser.Scene {
     if (this.hudAnimStateEl) {
       this.hudAnimStateEl.textContent = animState;
     }
+
+    const snapWs = this.latestWorldSnapshot?.worldState;
+    const openedFlags = new Set([
+      ...(snapWs?.activatedLevers ?? []),
+      ...(snapWs?.openedShortcuts ?? []),
+      ...(snapWs?.unlockedPassages ?? []),
+    ]);
+    const nearPartnerWaiting = Boolean(
+      this.latestWorldSnapshot?.players.some(
+        (p) => p.sessionId !== this.teamSession?.mySessionId && p.atExitGate
+      )
+    );
+    this.updateContextualPrompt(bp, sprite.x, sprite.y, openedFlags, true, nearPartnerWaiting);
   }
 
   private updateSoloFrame(delta: number, activeRoom: LoadedRoom): void {
@@ -674,6 +708,9 @@ export class GameScene extends Phaser.Scene {
 
     if (useDualKeyboard && this.soloSecondaryActor) {
       const dual = this.keyboardInput.readLocalTwoPlayer();
+      if (dual.mapTogglePressed) {
+        this.toggleWorldMap();
+      }
 
       if (dual.switchCameraPressed) {
         this.localCameraFocusSlot = this.localCameraFocusSlot === 1 ? 2 : 1;
@@ -707,6 +744,9 @@ export class GameScene extends Phaser.Scene {
     }
 
     const controls = this.keyboardInput.readAll();
+    if (controls.mapTogglePressed) {
+      this.toggleWorldMap();
+    }
 
     if (controls.switchPressed && this.soloSecondaryActor) {
       const temp = this.localActor;
@@ -726,6 +766,7 @@ export class GameScene extends Phaser.Scene {
             movement: controls.movement,
             verticalMove: controls.verticalMove,
             crouchHeld: controls.crouchHeld,
+            jumpOffClimbPressed: controls.jumpOffClimbPressed,
             interactPressed: controls.interactPressed,
           }
         : {
@@ -930,9 +971,6 @@ export class GameScene extends Phaser.Scene {
 
     const regionId = bp.regionId ?? bp.roomId;
     this.localDiscoveredRegions.add(regionId);
-    if (bp.isShelter) {
-      this.localActivatedShelters.add(bp.roomId);
-    }
 
     for (const cp of bp.checkpoints) {
       if (this.localCheckpointId === cp.id) {
@@ -943,6 +981,9 @@ export class GameScene extends Phaser.Scene {
         (Math.abs(s2.x - cp.x) <= 44 && Math.abs(s2.y - cp.y) <= 54)
       ) {
         this.localCheckpointId = cp.id;
+        if (bp.isShelter) {
+          this.localActivatedShelters.add(regionId);
+        }
         GameSoundEffects.playCheckpointLit(cp.x, s1.x);
         this.showBanner("Sanctuary Checkpoint Lit");
       }
@@ -1040,7 +1081,7 @@ export class GameScene extends Phaser.Scene {
       discoveredSecrets: Array.from(this.localDiscoveredSecrets),
       worldState: {
         discoveredRegions: Array.from(this.localDiscoveredRegions),
-        exploredTransitions: [],
+        exploredTransitions: Array.from(this.localExploredTransitions),
         activatedLevers: Array.from(this.localOpenedFlags),
         openedShortcuts: Array.from(this.localOpenedFlags),
         unlockedPassages: Array.from(this.localOpenedFlags),
@@ -1053,7 +1094,12 @@ export class GameScene extends Phaser.Scene {
       expeditionComplete: false,
     };
 
+    this.latestWorldSnapshot = dummySnap;
     activeRoom.objectsView.applySnapshot(dummySnap, s1.x);
+    if (this.worldMapOverlay?.isOpen()) {
+      this.worldMapOverlay.render(dummySnap);
+    }
+    this.updateContextualPrompt(bp, s1.x, s1.y, this.localOpenedFlags, false, false);
 
     for (const tr of bp.transitions) {
       if (tr.requiresDoor && !this.localDoorOpen) {
@@ -1063,6 +1109,7 @@ export class GameScene extends Phaser.Scene {
         continue;
       }
       if (inPortal(s1.x, s1.y, tr) && inPortal(s2.x, s2.y, tr)) {
+        this.localExploredTransitions.add(`${bp.roomId}:${tr.id}`);
         void this.transitionLocalRoom(tr.targetRoomId, tr.targetSpawnKey);
         break;
       }
@@ -1388,10 +1435,10 @@ export class GameScene extends Phaser.Scene {
       : "";
 
     const controlsText = isMultiplayer
-      ? "A/D: Move &bull; W/Space: Jump &bull; S/Down: Crawl &bull; E: Crystal / Talk &bull; F: Throw Pebble &bull; Root Alcoves: Hide"
+      ? "A/D: Move &bull; W/Space: Jump &bull; S/Down: Crawl &bull; E: Interact &bull; F: Pebble &bull; M: Map"
       : SettingsStore.get().localTestDualControls
-      ? "LOCAL 2P TEST &bull; P1: A/D Move, W Jump, S Crouch/Interact &bull; P2: H/K Move, U Jump, J Crouch/Interact &bull; Tab: Camera"
-      : "A/D: Move &bull; W/Space: Jump &bull; S: Crawl &bull; E: Interact &bull; H: Hurt &bull; Tab: Switch";
+      ? "LOCAL 2P TEST &bull; P1: A/D/W/S &bull; P2: H/K/U/J &bull; Tab: Camera &bull; M: Map"
+      : "A/D: Move &bull; W/Space: Jump &bull; S: Crawl &bull; E: Interact &bull; H: Hurt &bull; Tab: Switch &bull; M: Map";
 
     root.innerHTML = `
       <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;flex-wrap:wrap;">
@@ -1408,6 +1455,9 @@ export class GameScene extends Phaser.Scene {
         </div>
 
         <div style="display:flex;gap:8px;pointer-events:auto;">
+          <button type="button" class="echoes-corner-back" style="position:static;" data-hud="map-btn">
+            Map (M)
+          </button>
           <button type="button" class="echoes-corner-back" style="position:static;" data-hud="audio-btn">
             Audio
           </button>
@@ -1423,6 +1473,7 @@ export class GameScene extends Phaser.Scene {
       </div>
 
       <div style="display:flex;flex-direction:column;align-items:center;gap:8px;">
+        <div class="echoes-status-pill" data-hud="prompt" hidden style="border-color:rgba(103,232,249,0.62);color:#ccf6fb;font-size:12px;"></div>
         <div class="echoes-status-pill" data-hud="banner" hidden style="border-color:rgba(94,234,212,0.75);color:#e6feff;"></div>
         <div class="echoes-status-pill" style="font-size:12px;opacity:0.92;text-align:center;">
           ${controlsText}
@@ -1500,12 +1551,16 @@ export class GameScene extends Phaser.Scene {
     this.hudAnimStateEl = root.querySelector('[data-hud="anim"]');
     this.hudListenerEl = root.querySelector('[data-hud="listener"]');
     this.hudPartnerBadgeEl = root.querySelector('[data-hud="partner"]');
+    this.hudPromptEl = root.querySelector('[data-hud="prompt"]');
     this.hudBannerEl = root.querySelector('[data-hud="banner"]');
     this.hudTitleCardEl = root.querySelector('[data-hud="title-card"]');
     this.audioModalEl = root.querySelector('[data-hud="audio-modal"]');
     this.reconnectOverlayEl = root.querySelector('[data-hud="reconnect-modal"]');
     this.reconnectBtnEl = root.querySelector('[data-hud="reconnect-btn"]');
 
+    root.querySelector('[data-hud="map-btn"]')?.addEventListener("click", () => {
+      this.toggleWorldMap();
+    });
     root.querySelector('[data-hud="audio-btn"]')?.addEventListener("click", () => {
       if (this.audioModalEl) {
         this.audioModalEl.hidden = false;
@@ -1666,8 +1721,81 @@ export class GameScene extends Phaser.Scene {
 
     this.hudRoot?.remove();
     this.hudRoot = null;
+    this.worldMapOverlay?.destroy();
+    this.worldMapOverlay = null;
     this.unsubscribeAudioSettings?.();
     this.unsubscribeAudioSettings = null;
+  }
+
+  private toggleWorldMap(): void {
+    if (!this.worldMapOverlay) {
+      return;
+    }
+    const nextOpen = !this.worldMapOverlay.isOpen();
+    this.worldMapOverlay.setOpen(nextOpen, this.latestWorldSnapshot);
+  }
+
+  private updateContextualPrompt(
+    bp: RoomBlueprint,
+    x: number,
+    y: number,
+    openedFlags: Set<string>,
+    isMultiplayer: boolean,
+    partnerAtExit: boolean
+  ): void {
+    if (!this.hudPromptEl) {
+      return;
+    }
+    const actKey = isMultiplayer ? "E" : "S / J";
+    let msg: string | null = null;
+
+    const nearLever = (bp.levers ?? []).find(
+      (lv) => !openedFlags.has(lv.flagId) && Math.abs(x - lv.x) <= 82 && Math.abs(y - lv.y) <= 85
+    );
+    const nearWall = (bp.shortcutWalls ?? []).find(
+      (sw) =>
+        sw.kind !== "gate" &&
+        !openedFlags.has(sw.flagId) &&
+        Math.abs(x - sw.x) <= 92 &&
+        y >= sw.y - 24 &&
+        y <= sw.y + sw.height + 28
+    );
+
+    if (nearLever) {
+      msg = `[${actKey}] Pull Lever`;
+    } else if (nearWall) {
+      const wrongSide =
+        (nearWall.openFromSide === "right" && x < nearWall.x) ||
+        (nearWall.openFromSide === "left" && x > nearWall.x);
+      msg = wrongSide
+        ? "Sealed from this side — find another path around"
+        : `[${actKey}] Break Shortcut Barrier`;
+    } else if (bp.npc && Math.hypot(x - bp.npc.x, y - bp.npc.y) <= 110) {
+      msg = `[${actKey}] Speak with ${bp.npc.name}`;
+    } else if (bp.crystal && Math.hypot(x - bp.crystal.x, y - bp.crystal.y) <= 95) {
+      msg = `[${actKey}] Resonance Crystal`;
+    } else {
+      const activePortal = bp.transitions.find(
+        (t) =>
+          (!t.requiresDoor || this.localDoorOpen || Boolean(this.latestWorldSnapshot?.doorOpen)) &&
+          (!t.requiredFlag || openedFlags.has(t.requiredFlag)) &&
+          Math.abs(x - t.x) <= t.width * 0.7 &&
+          y >= t.y - 12 &&
+          y <= t.y + t.height + 24
+      );
+      if (activePortal) {
+        msg = "Teammate also needed at passage to cross together";
+      } else if (partnerAtExit) {
+        msg = "Partner waiting at exit passage";
+      }
+    }
+
+    if (msg) {
+      this.hudPromptEl.textContent = msg;
+      this.hudPromptEl.hidden = false;
+    } else {
+      this.hudPromptEl.hidden = true;
+    }
   }
 
   private bindInGameAudioMixer(root: HTMLDivElement): void {

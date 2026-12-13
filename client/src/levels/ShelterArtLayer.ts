@@ -207,6 +207,16 @@ export class ShelterArtLayer {
     vault.fillRoundedRect(740, 440, 560, 320, { tl: 180, tr: 180, bl: 0, br: 0 });
     vault.lineStyle(2, 0x3b5059, 0.7);
     vault.strokeRoundedRect(740, 440, 560, 320, { tl: 180, tr: 180, bl: 0, br: 0 });
+
+    // Upper-east balcony corbels & Overgrowth canopy loop arch framing (x: 2040..2348, y: 495)
+    vault.fillStyle(0x13222a, 0.92);
+    vault.fillTriangle(2042, 529, 2110, 529, 2042, 578);
+    vault.fillTriangle(2346, 529, 2278, 529, 2346, 578);
+    vault.lineStyle(2, 0x2dd4bf, 0.35);
+    vault.strokeRoundedRect(2180, 345, 100, 150, { tl: 44, tr: 44, bl: 0, br: 0 });
+    vault.lineStyle(2, 0x34d399, 0.48);
+    vault.lineBetween(2192, 348, 2184, 412);
+    vault.lineBetween(2268, 348, 2274, 424);
   }
 
   private createForegroundStone(blocks: StoneBlockSpec[]): void {

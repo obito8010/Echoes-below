@@ -76,7 +76,7 @@ export const WORLD_REGION_GRAPH: Record<WorldRegionId, WorldRegionMeta> = {
     gridY: 1,
     cols: 2,
     rows: 1,
-    connectedRegionIds: ["shelter", "forgotten_passage", "glowbug_nest"],
+    connectedRegionIds: ["shelter", "forgotten_passage", "broken_chasm"],
   },
   broken_chasm: {
     regionId: "broken_chasm",
