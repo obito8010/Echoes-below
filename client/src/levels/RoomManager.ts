@@ -9,15 +9,35 @@ import { PlatformCollision } from "../physics/PlatformCollision";
 import { AtmosphericSystem } from "./AtmosphericSystem";
 import { AwakeningArtLayer } from "./AwakeningArtLayer";
 import type { Point2D, RoomBlueprint } from "./LevelTypes";
-import { ShelterArtLayer } from "./ShelterArtLayer";
+import { ensureShelterAssetsLoaded } from "./ShelterAssetManifest";
+import { ShelterArtLayer, type ShelterDiagnostics } from "./ShelterArtLayer";
 import { TiledMapLoader } from "./TiledMapLoader";
 import { getClientRoomBlueprint } from "./WorldBlueprints";
+
+export type RoomRenderDebugInfo = {
+  roomId: string;
+  artStyle: string | undefined;
+  awakeningArtInstantiated: boolean;
+  shelterArtInstantiated: boolean;
+  legacyThemedVisualsActive: boolean;
+  atmosphericOptions: {
+    includeParallaxBackdrop: boolean;
+    includeFog: boolean;
+    includeDustMotes: boolean;
+    includeWaterEffects: boolean;
+    includeMushroomsAndPlants: boolean;
+    includeDistantCreatures: boolean;
+    includeDynamicLighting: boolean;
+  };
+  shelterDiagnostics: ShelterDiagnostics | null;
+};
 
 export type LoadedRoom = {
   blueprint: RoomBlueprint;
   objectsView: CoopObjectsView;
   enemies: Map<string, SentinelView>;
   listenerView: ListenerView | null;
+  getDebugInfo: () => RoomRenderDebugInfo;
   triggerInteractionEffect: (effect: string, listenerX?: number) => void;
   updateVisuals: (
     time: number,
@@ -76,6 +96,7 @@ export class RoomManager {
       blueprint.theme.useAwakeningArt || blueprint.theme.artStyle === "awakening"
     );
     const isShelter = blueprint.theme.artStyle === "shelter";
+    let legacyThemedVisualsActive = false;
 
     if (isAwakening) {
       awakeningArt = new AwakeningArtLayer(this.scene);
@@ -101,6 +122,7 @@ export class RoomManager {
         ownedDisplayObjects.push(g);
       }
     } else if (isShelter) {
+      await ensureShelterAssetsLoaded(this.scene);
       shelterArt = new ShelterArtLayer(this.scene);
       shelterArt.build(
         blueprint.worldWidth,
@@ -120,11 +142,11 @@ export class RoomManager {
         ownedDisplayObjects.push(g);
       }
     } else {
+      legacyThemedVisualsActive = true;
       this.buildThemedRoomVisuals(blueprint, ownedDisplayObjects);
     }
 
-    const atmosphere = new AtmosphericSystem(this.scene);
-    atmosphere.build(blueprint, {
+    const atmosphereOptions = {
       includeParallaxBackdrop: !isAwakening && !isShelter,
       includeFog: !isAwakening,
       includeDustMotes: !isAwakening && !isShelter,
@@ -132,7 +154,9 @@ export class RoomManager {
       includeMushroomsAndPlants: !isAwakening && !isShelter,
       includeDistantCreatures: true,
       includeDynamicLighting: true,
-    });
+    };
+    const atmosphere = new AtmosphericSystem(this.scene);
+    atmosphere.build(blueprint, atmosphereOptions);
 
     // 3. Render shared metal floor grates and root-shadow hiding alcoves
     this.buildAcousticAndStealthZones(blueprint, ownedDisplayObjects);
@@ -162,6 +186,15 @@ export class RoomManager {
       objectsView,
       enemies,
       listenerView,
+      getDebugInfo: () => ({
+        roomId: blueprint.roomId,
+        artStyle: blueprint.theme.artStyle,
+        awakeningArtInstantiated: Boolean(awakeningArt),
+        shelterArtInstantiated: Boolean(shelterArt),
+        legacyThemedVisualsActive,
+        atmosphericOptions: atmosphereOptions,
+        shelterDiagnostics: shelterArt?.getDiagnostics() ?? null,
+      }),
       triggerInteractionEffect: (effect: string, listenerX?: number) => {
         if (effect === "npc_talk") {
           shelterArt?.playCaretakerReaction();

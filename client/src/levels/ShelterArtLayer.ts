@@ -49,11 +49,41 @@ type PulsingGlow = {
  * Strictly visual — contains zero physics colliders and preserves every gameplay
  * surface, crawl clearance, climb shaft, and interactive prompt untouched.
  */
+export type ShelterLayerDiagnostic = {
+  role: string;
+  textureKey: string;
+  frameName?: string;
+  x: number;
+  y: number;
+  displayWidth: number;
+  displayHeight: number;
+  scaleX: number;
+  scaleY: number;
+  depth: number;
+  alpha: number;
+  scrollFactorX: number;
+  scrollFactorY: number;
+  visible: boolean;
+  isCropped: boolean;
+};
+
+export type ShelterDiagnostics = {
+  instantiated: boolean;
+  assetsReady: boolean;
+  texturesLoaded: Record<string, boolean>;
+  softTextures: Record<string, { exists: boolean; width: number; height: number }>;
+  backdropLayers: ShelterLayerDiagnostic[];
+  ownedObjectCount: number;
+};
+
 export class ShelterArtLayer {
   private readonly ownedObjects: Phaser.GameObjects.GameObject[] = [];
   private readonly ownedTweens: Phaser.Tweens.Tween[] = [];
   private readonly driftingFx: DriftingFx[] = [];
   private readonly pulsingGlows: PulsingGlow[] = [];
+
+  private assetsReady = false;
+  private readonly trackedBackdropRoles: Array<{ role: string; obj: Phaser.GameObjects.Image | Phaser.GameObjects.Rectangle }> = [];
 
   private lanternContainer: Phaser.GameObjects.Container | null = null;
   private lanternGlow: Phaser.GameObjects.Image | null = null;
@@ -111,20 +141,34 @@ export class ShelterArtLayer {
     waterZone?: { x: number; y: number; width: number; height: number }
   ): void {
     const assetsReady = prepareShelterTextures(this.scene);
+    this.assetsReady = assetsReady;
+    this.trackedBackdropRoles.length = 0;
     if (!assetsReady) {
       this.buildMinimalFallback(worldWidth, worldHeight, blocks, climbVine, npcPos);
       return;
     }
 
     this.createParallaxBackdrop(worldWidth, worldHeight);
-    this.createSanctuaryLandmarks(waterZone);
-    this.createStructuralRootsAndVines(climbVine);
-    this.createPlatformAndTerrainArtwork(blocks, waterZone);
-    this.createShelterDecorations(waterZone);
-    this.createHangingHearthLantern(996, 442);
+    if (this.scene.textures.exists(SHELTER_ASSET_KEYS.LANDMARKS) || this.scene.textures.exists(SHELTER_ASSET_KEYS.HEARTH)) {
+      this.createSanctuaryLandmarks(waterZone);
+    }
+    if (this.scene.textures.exists(SHELTER_ASSET_KEYS.CLIMB_ROOTS)) {
+      this.createStructuralRootsAndVines(climbVine);
+    }
+    if (this.scene.textures.exists(SHELTER_ASSET_KEYS.PLATFORM_TILES)) {
+      this.createPlatformAndTerrainArtwork(blocks, waterZone);
+    }
+    if (this.scene.textures.exists(SHELTER_ASSET_KEYS.DECORATIONS)) {
+      this.createShelterDecorations(waterZone);
+      this.createHangingHearthLantern(996, 442);
+    }
     this.createCaretakerNpc(npcPos.x, npcPos.y);
-    this.createAmbientShelterEffects(worldWidth, waterZone);
-    this.createForegroundEdgeFraming();
+    if (this.scene.textures.exists(SHELTER_ASSET_KEYS.FX_SHEET)) {
+      this.createAmbientShelterEffects(worldWidth, waterZone);
+    }
+    if (this.scene.textures.exists(SHELTER_ASSET_KEYS.FG_ROOTS)) {
+      this.createForegroundEdgeFraming();
+    }
   }
 
   playCaretakerReaction(): void {
@@ -162,8 +206,8 @@ export class ShelterArtLayer {
       this.lanternContainer.setAngle(Math.sin(this.animPhase * 0.72) * 2.4);
     }
     if (this.lanternGlow) {
-      this.lanternGlow.setAlpha(0.36 + 0.08 * Math.sin(this.animPhase * 2.4));
-      this.lanternGlow.setScale(0.95 + 0.07 * Math.sin(this.animPhase * 2.0));
+      this.lanternGlow.setAlpha(0.14 + 0.04 * Math.sin(this.animPhase * 2.4));
+      this.lanternGlow.setScale(0.95 + 0.06 * Math.sin(this.animPhase * 2.0));
     }
     if (this.caretakerRig) {
       const baseY = this.caretakerRig.getData("baseY") as number;
@@ -195,17 +239,67 @@ export class ShelterArtLayer {
     }
   }
 
+  getDiagnostics(): ShelterDiagnostics {
+    const texturesLoaded: Record<string, boolean> = {};
+    for (const [label, key] of Object.entries(SHELTER_ASSET_KEYS)) {
+      texturesLoaded[label] = this.scene.textures.exists(key);
+    }
+
+    const softKeys = [SHELTER_ASSET_KEYS.BG_MID_SOFT, SHELTER_ASSET_KEYS.SAFE_ROOM_SOFT];
+    const softTextures: Record<string, { exists: boolean; width: number; height: number }> = {};
+    for (const sk of softKeys) {
+      const exists = this.scene.textures.exists(sk);
+      const src = exists ? (this.scene.textures.get(sk).getSourceImage() as { width?: number; height?: number } | undefined) : undefined;
+      softTextures[sk] = {
+        exists,
+        width: src?.width ?? 0,
+        height: src?.height ?? 0,
+      };
+    }
+
+    const backdropLayers: ShelterLayerDiagnostic[] = this.trackedBackdropRoles.map(({ role, obj }) => {
+      const img = obj as Phaser.GameObjects.Image;
+      return {
+        role,
+        textureKey: "texture" in img && img.texture ? img.texture.key : obj.type,
+        frameName: "frame" in img && img.frame ? String(img.frame.name) : undefined,
+        x: obj.x,
+        y: obj.y,
+        displayWidth: obj.displayWidth,
+        displayHeight: obj.displayHeight,
+        scaleX: obj.scaleX,
+        scaleY: obj.scaleY,
+        depth: obj.depth,
+        alpha: obj.alpha,
+        scrollFactorX: obj.scrollFactorX,
+        scrollFactorY: obj.scrollFactorY,
+        visible: obj.visible,
+        isCropped: Boolean((img as unknown as { isCropped?: boolean }).isCropped),
+      };
+    });
+
+    return {
+      instantiated: true,
+      assetsReady: this.assetsReady,
+      texturesLoaded,
+      softTextures,
+      backdropLayers,
+      ownedObjectCount: this.ownedObjects.length,
+    };
+  }
+
   private getDeckFrac(textureKey: string, frameName: string, fallback = 0.12): number {
     return this.frameLookup.get(`${textureKey}:${frameName}`)?.deckOffsetFrac ?? fallback;
   }
 
   private createParallaxBackdrop(worldWidth: number, worldHeight: number): void {
     // Deep cavern anchor color prevents any edge gaps on wide/ultrawide screens.
-    this.trackObj(
+    const abyss = this.trackObj(
       this.scene.add
         .rectangle(worldWidth / 2, worldHeight / 2, worldWidth, worldHeight, 0x071115, 1)
         .setDepth(-30)
     );
+    this.trackedBackdropRoles.push({ role: "abyss_rect", obj: abyss });
 
     // 1. Far distant cavern forest & underground waterfall (`shelter_bg_far.png`, cropped to exclude watermark)
     const far = this.trackObj(
@@ -215,18 +309,19 @@ export class ShelterArtLayer {
         .setCrop(0, 0, 2890, 1185)
         .setDisplaySize(2080, 960)
         .setScrollFactor(0.18, 0.42)
-        .setAlpha(0.76)
-        .setTint(0x88aeb6)
+        .setAlpha(0.9)
+        .setTint(0xa7cad1)
         .setDepth(-24)
     );
-    void far;
+    this.trackedBackdropRoles.push({ role: "bg_far", obj: far });
 
     // Subtle atmospheric dusk veil over far valleys to preserve foreground figure-ground contrast
-    this.trackObj(
+    const veil1 = this.trackObj(
       this.scene.add
-        .rectangle(worldWidth / 2, worldHeight / 2, worldWidth, worldHeight, 0x0a171c, 0.28)
+        .rectangle(worldWidth / 2, worldHeight / 2, worldWidth, worldHeight, 0x0a171c, 0.12)
         .setDepth(-21)
     );
+    this.trackedBackdropRoles.push({ role: "far_veil_rect", obj: veil1 });
 
     // 2. Midground ruined sandstone arches & guardian sanctums (runtime feathered center arch)
     const midKey = this.scene.textures.exists(SHELTER_ASSET_KEYS.BG_MID_SOFT)
@@ -238,13 +333,14 @@ export class ShelterArtLayer {
         .setOrigin(0, 0)
         .setDisplaySize(2200, 1020)
         .setScrollFactor(0.36, 0.72)
-        .setAlpha(0.84)
-        .setTint(0xa7c2c4)
+        .setAlpha(0.82)
+        .setTint(0xaec6c8)
         .setDepth(-18)
     );
     if (midKey === SHELTER_ASSET_KEYS.BG_MID) {
       mid.setCrop(0, 0, 2890, 1185);
     }
+    this.trackedBackdropRoles.push({ role: "bg_mid", obj: mid });
 
     // 3. Soft-feathered Sanctuary Hearth Hall chamber tucked behind the central rest zone (x ~ 620..1580)
     const safeKey = this.scene.textures.exists(SHELTER_ASSET_KEYS.SAFE_ROOM_SOFT)
@@ -254,21 +350,23 @@ export class ShelterArtLayer {
       this.scene.add
         .image(965, 455, safeKey)
         .setOrigin(0.5, 0.5)
-        .setDisplaySize(1440, 740)
+        .setDisplaySize(1480, 760)
         .setScrollFactor(0.68, 0.9)
-        .setAlpha(0.86)
+        .setAlpha(0.8)
         .setDepth(-13)
     );
     if (safeKey === SHELTER_ASSET_KEYS.SAFE_ROOM) {
       safeRoom.setCrop(180, 0, 2660, 1185);
     }
+    this.trackedBackdropRoles.push({ role: "safe_room", obj: safeRoom });
 
-    // Depth mist separating background ruins from gameplay foreground terrain
-    this.trackObj(
+    // Light depth mist separating background ruins from gameplay foreground terrain
+    const veil2 = this.trackObj(
       this.scene.add
-        .rectangle(worldWidth / 2, worldHeight * 0.62, worldWidth, worldHeight * 0.76, 0x09161b, 0.24)
+        .rectangle(worldWidth / 2, worldHeight * 0.62, worldWidth, worldHeight * 0.76, 0x09161b, 0.1)
         .setDepth(-9)
     );
+    this.trackedBackdropRoles.push({ role: "depth_mist_rect", obj: veil2 });
   }
 
   private createSanctuaryLandmarks(waterZone?: {
@@ -534,7 +632,7 @@ export class ShelterArtLayer {
         terrainBack.fillRect(b.left, b.top, b.width, b.height);
         this.trackObj(
           this.scene.add
-            .image(b.left, b.top, SHELTER_ASSET_KEYS.PLATFORM_TILES, "plat_thin_slab")
+            .image(b.left, b.top, SHELTER_ASSET_KEYS.PLATFORM_TILES, "plat_stone_steps")
             .setOrigin(0, 0)
             .setDisplaySize(b.width, b.height)
             .setDepth(2.8)
@@ -588,15 +686,30 @@ export class ShelterArtLayer {
       // 4. Deep ground & sub-floor slabs (height >= 60)
       if (b.height >= 60) {
         // Fill solid subterranean bedrock strictly below the top cap
-        terrainBack.fillStyle(0x0d1619, 1);
+        terrainBack.fillStyle(0x0b1215, 1);
         terrainBack.fillRect(b.left, b.top + 18, b.width, Math.max(12, b.height - 18));
+
+        // Add subtle painted subterranean stone masonry strata underneath deep floors
+        if (b.width >= 300 && b.height >= 200) {
+          for (let sx = b.left + 120; sx < b.left + b.width + 60; sx += 236) {
+            this.trackObj(
+              this.scene.add
+                .image(sx, b.top + 82, SHELTER_ASSET_KEYS.PLATFORM_TILES, "plat_pillar_wall")
+                .setOrigin(0.5, 0)
+                .setDisplaySize(256, Math.min(250, b.height - 82))
+                .setTint(0x475c61)
+                .setAlpha(0.24)
+                .setDepth(2.15)
+            );
+          }
+        }
 
         // Add subtle organic dark root veins into subterranean earth
         terrainBack.lineStyle(4, 0x1c1814, 0.72);
         for (let rx = b.left + 44; rx < b.left + b.width - 60; rx += 165) {
           terrainBack.beginPath();
           terrainBack.moveTo(rx, b.top + 38);
-          terrainBack.lineTo(rx + 36, b.top + Math.min(b.height - 16, 95));
+          terrainBack.lineTo(rx + 36, b.top + Math.min(b.height - 16, 130));
           terrainBack.strokePath();
         }
 
@@ -745,7 +858,7 @@ export class ShelterArtLayer {
     }
 
     // Wide floors & balconies (including `left: 635..2400, top: 760` and `left: 2040, top: 495`)
-    const wideSequence = ["plat_moss_long", "plat_moss_med", "plat_moss_long", "plat_moss_small"];
+    const wideSequence = ["plat_moss_long", "plat_moss_med", "plat_moss_long"];
     let cursorX = b.left;
     let idx = 0;
     const endX = b.left + b.width;
@@ -754,14 +867,13 @@ export class ShelterArtLayer {
     while (cursorX < endX - 6) {
       const remaining = endX - cursorX;
       let frame = wideSequence[idx % wideSequence.length];
-      let targetW = frame === "plat_moss_long" ? 390 : frame === "plat_moss_med" ? 280 : 195;
+      let targetW = frame === "plat_moss_long" ? 390 : 285;
+      let isFinalCap = false;
 
-      if (remaining <= 215) {
-        frame = "plat_moss_small";
-        targetW = remaining + 12;
-      } else if (remaining <= 320) {
+      if (remaining <= 290) {
         frame = "plat_moss_med";
-        targetW = remaining + 10;
+        targetW = Math.max(84, remaining + 12);
+        isFinalCap = true;
       }
 
       const deckFrac = this.getDeckFrac(SHELTER_ASSET_KEYS.PLATFORM_TILES, frame, 0.14);
@@ -773,7 +885,10 @@ export class ShelterArtLayer {
           .setDepth(2.85 + (idx % 2) * 0.03)
       );
 
-      cursorX += targetW - 20;
+      if (isFinalCap) {
+        break;
+      }
+      cursorX += Math.max(48, targetW - 20);
       idx += 1;
     }
   }
@@ -884,9 +999,9 @@ export class ShelterArtLayer {
     const aura = this.trackObj(
       this.scene.add
         .image(x, ceilingY + 135, SHELTER_ASSET_KEYS.FX_SHEET, "fx_amber_orb")
-        .setDisplaySize(290, 290)
+        .setDisplaySize(230, 230)
         .setBlendMode(Phaser.BlendModes.ADD)
-        .setAlpha(0.36)
+        .setAlpha(0.15)
         .setDepth(3.6)
     );
     this.lanternGlow = aura;
@@ -952,9 +1067,9 @@ export class ShelterArtLayer {
   ): void {
     // 1. Hearth & Workshop warm amber light orbs + gentle spore clouds
     const amberOrbs = [
-      { x: 920, y: 690, size: 260, alpha: 0.34, speed: 1.4 },
-      { x: 1185, y: 695, size: 205, alpha: 0.24, speed: 1.7 },
-      { x: 564, y: 515, size: 115, alpha: 0.2, speed: 1.9 },
+      { x: 920, y: 690, size: 240, alpha: 0.16, speed: 1.4 },
+      { x: 1185, y: 695, size: 190, alpha: 0.12, speed: 1.7 },
+      { x: 564, y: 515, size: 108, alpha: 0.1, speed: 1.9 },
     ];
     for (const o of amberOrbs) {
       const sprite = this.trackObj(
@@ -980,9 +1095,9 @@ export class ShelterArtLayer {
     const cisternX = waterZone ? waterZone.x + waterZone.width / 2 : 548;
     const cisternY = waterZone ? waterZone.y + 8 : 790;
     const cyanOrbs = [
-      { x: cisternX, y: cisternY, size: 190, alpha: 0.28, speed: 1.5 },
-      { x: 400, y: 1005, size: 150, alpha: 0.24, speed: 1.3 },
-      { x: 2230, y: 420, size: 175, alpha: 0.22, speed: 1.6 },
+      { x: cisternX, y: cisternY, size: 175, alpha: 0.13, speed: 1.5 },
+      { x: 400, y: 1005, size: 145, alpha: 0.12, speed: 1.3 },
+      { x: 2230, y: 420, size: 165, alpha: 0.11, speed: 1.6 },
     ];
     for (const c of cyanOrbs) {
       const sprite = this.trackObj(

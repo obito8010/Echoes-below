@@ -1,4 +1,4 @@
-import type Phaser from "phaser";
+import Phaser from "phaser";
 
 export type ShelterTextureType = "image" | "atlas_source";
 
@@ -266,12 +266,16 @@ export function preloadShelterAssets(scene: Phaser.Scene): void {
  * Registers clean sub-frame slices onto loaded multi-element Shelter textures
  * and derives soft-feathered midground / chamber backdrop textures from the
  * RGB background paintings so lower parallax layers stay visible behind them.
+ * Never aborts all loaded textures if one optional asset fails to load.
  */
 export function prepareShelterTextures(scene: Phaser.Scene): boolean {
+  let loadedCount = 0;
+
   for (const entry of SHELTER_ASSET_MANIFEST) {
     if (!scene.textures.exists(entry.key)) {
-      return false;
+      continue;
     }
+    loadedCount += 1;
     if (entry.frames) {
       const tex = scene.textures.get(entry.key);
       for (const [frameName, spec] of Object.entries(entry.frames)) {
@@ -282,9 +286,66 @@ export function prepareShelterTextures(scene: Phaser.Scene): boolean {
     }
   }
 
-  ensureSoftMidgroundTexture(scene);
-  ensureSoftSafeRoomTexture(scene);
-  return true;
+  if (scene.textures.exists(SHELTER_ASSET_KEYS.BG_MID)) {
+    ensureSoftMidgroundTexture(scene);
+  }
+  if (scene.textures.exists(SHELTER_ASSET_KEYS.SAFE_ROOM)) {
+    ensureSoftSafeRoomTexture(scene);
+  }
+
+  return (
+    loadedCount > 0 &&
+    (scene.textures.exists(SHELTER_ASSET_KEYS.BG_FAR) ||
+      scene.textures.exists(SHELTER_ASSET_KEYS.BG_MID) ||
+      scene.textures.exists(SHELTER_ASSET_KEYS.SAFE_ROOM) ||
+      scene.textures.exists(SHELTER_ASSET_KEYS.PLATFORM_TILES))
+  );
+}
+
+/**
+ * Dynamically loads any missing Shelter textures on demand via browser Image
+ * elements + `scene.textures.addImage` (with a hard timeout so room transitions
+ * never block if an optional asset is unreachable).
+ */
+export function ensureShelterAssetsLoaded(scene: Phaser.Scene): Promise<void> {
+  const missing = SHELTER_ASSET_MANIFEST.filter(
+    (entry) => !scene.textures.exists(entry.key)
+  );
+  if (missing.length === 0 || typeof Image === "undefined") {
+    return Promise.resolve();
+  }
+
+  return Promise.all(
+    missing.map(
+      (entry) =>
+        new Promise<void>((resolve) => {
+          let settled = false;
+          const finish = () => {
+            if (settled) return;
+            settled = true;
+            window.clearTimeout(timer);
+            resolve();
+          };
+          const timer = window.setTimeout(finish, 4000);
+          const img = new Image();
+          img.onload = () => {
+            try {
+              if (!scene.textures.exists(entry.key)) {
+                scene.textures.addImage(entry.key, img);
+              }
+            } catch (err) {
+              console.warn(`[ShelterAssetManifest] addImage failed for ${entry.key}:`, err);
+            }
+            finish();
+          };
+          img.onerror = () => {
+            console.warn(`[ShelterAssetManifest] on-demand image failed for ${entry.url}`);
+            finish();
+          };
+          img.src = entry.url;
+        })
+    )
+  ).then(() => undefined);
 }
 
 /**
@@ -357,13 +418,14 @@ function ensureSoftSafeRoomTexture(scene: Phaser.Scene): void {
   const vignette = ctx.createRadialGradient(
     w * 0.48,
     h * 0.56,
-    w * 0.16,
+    w * 0.1,
     w * 0.48,
     h * 0.54,
-    w * 0.5
+    w * 0.48
   );
-  vignette.addColorStop(0, "rgba(0,0,0,0.94)");
-  vignette.addColorStop(0.7, "rgba(0,0,0,0.68)");
+  vignette.addColorStop(0, "rgba(0,0,0,0.92)");
+  vignette.addColorStop(0.45, "rgba(0,0,0,0.62)");
+  vignette.addColorStop(0.8, "rgba(0,0,0,0.18)");
   vignette.addColorStop(1, "rgba(0,0,0,0)");
   ctx.fillStyle = vignette;
   ctx.fillRect(0, 0, w, h);
