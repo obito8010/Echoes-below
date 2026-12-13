@@ -5,10 +5,11 @@ import {
   FROST_KIP_SHEET_URL,
   FROST_KIP_SPRITESHEET_KEY,
 } from "../animation/CharacterAssetManifests";
+import { preloadShelterAssets } from "../levels/ShelterAssetManifest";
 
 /**
- * Boot scene responsible for initial startup and preloading original character assets
- * before entering the Main Menu.
+ * Boot scene responsible for initial startup and preloading original character
+ * and environment assets before entering the Main Menu.
  */
 export class BootScene extends Phaser.Scene {
   constructor() {
@@ -24,6 +25,7 @@ export class BootScene extends Phaser.Scene {
       frameWidth: 128,
       frameHeight: 128,
     });
+    preloadShelterAssets(this);
   }
 
   create(): void {

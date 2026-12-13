@@ -412,9 +412,9 @@ export class CoopObjectsView {
             t.width,
             t.height,
             isShelter ? 0x0b1518 : 0x0b262e,
-            isShelter ? 0.22 : 0.42
+            isShelter ? 0.04 : 0.42
           )
-          .setStrokeStyle(isShelter ? 1.2 : 2, borderColor, isShelter ? 0.28 : 0.58)
+          .setStrokeStyle(isShelter ? 1 : 2, borderColor, isShelter ? 0.1 : 0.58)
           .setDepth(4)
       );
 
