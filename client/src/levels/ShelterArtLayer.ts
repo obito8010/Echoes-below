@@ -174,16 +174,33 @@ export class ShelterArtLayer {
     vault.lineStyle(2.5, 0x2a4552, 0.85);
     vault.strokeRect(540, 220, 960, 240);
 
-    // Lower vertical drop-down shaft walls (x: 340..460, y: 760..1120)
+    // Lower vertical drop-down shaft walls & carved passage landmarks (x: 340..460, y: 760..1120)
     vault.fillStyle(0x05090d, 0.92);
     vault.fillRect(340, 760, 120, Math.max(200, worldHeight - 760));
-    vault.lineStyle(2, 0x334155, 0.75);
+    // Carved stone chute capstones framing the opening cleanly
+    vault.fillStyle(0x1e323d, 0.95);
+    vault.fillRect(326, 754, 18, 22);
+    vault.fillRect(456, 754, 18, 22);
+    vault.lineStyle(1.5, 0x5eead4, 0.52);
+    vault.strokeRect(326, 754, 18, 22);
+    vault.strokeRect(456, 754, 18, 22);
+    vault.lineStyle(2, 0x334155, 0.78);
     vault.beginPath();
     vault.moveTo(340, 760);
     vault.lineTo(340, worldHeight);
     vault.moveTo(460, 760);
     vault.lineTo(460, worldHeight);
     vault.strokePath();
+    // Subtle pale-cyan guide rungs/beacons & illuminated landing sill at y = 1055
+    vault.lineStyle(1.5, 0x2dd4bf, 0.34);
+    for (const guideY of [825, 900, 975]) {
+      vault.lineBetween(346, guideY, 356, guideY + 6);
+      vault.lineBetween(454, guideY, 444, guideY + 6);
+    }
+    vault.fillStyle(0x164e63, 0.24);
+    vault.fillRect(342, 1020, 116, 35);
+    vault.lineStyle(2, 0x5eead4, 0.65);
+    vault.lineBetween(344, 1054, 456, 1054);
 
     // Subtle arched shelter alcove behind the Caretaker & bench
     vault.fillStyle(0x081016, 0.85);

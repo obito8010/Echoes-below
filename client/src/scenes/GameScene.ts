@@ -545,21 +545,12 @@ export class GameScene extends Phaser.Scene {
     const sprite = this.localActor.controller.getSprite();
 
     const inWater = this.isInsideAnyZone(sprite.x, sprite.y - 20, bp.waterZones);
-    const inClimbZone = this.isInsideAnyZone(
-      sprite.x,
-      sprite.y - 24,
-      bp.climbZones
+    this.updateActorClimbState(
+      this.localActor,
+      controls.verticalMove,
+      controls.jumpOffClimbPressed,
+      bp
     );
-
-    if (!inClimbZone) {
-      this.localActor.isClimbing = false;
-    } else if (controls.verticalMove !== 0) {
-      this.localActor.isClimbing = true;
-    }
-
-    if (this.localActor.isClimbing && controls.movement.jumpPressed) {
-      this.localActor.isClimbing = false;
-    }
 
     let envMode: MovementEnvironmentMode = "normal";
     if (this.localActor.isClimbing) {
@@ -772,16 +763,15 @@ export class GameScene extends Phaser.Scene {
     const bp = activeRoom.blueprint;
     const sprite = actor.controller.getSprite();
     const inWater = this.isInsideAnyZone(sprite.x, sprite.y - 20, bp.waterZones);
-    const inClimbZone = this.isInsideAnyZone(sprite.x, sprite.y - 24, bp.climbZones);
-
-    if (!inClimbZone) {
-      actor.isClimbing = false;
-    } else if (ctrl.verticalMove !== 0) {
-      actor.isClimbing = true;
-    }
-    if (actor.isClimbing && ctrl.movement.jumpPressed) {
-      actor.isClimbing = false;
-    }
+    const wantsJumpOffClimb =
+      ctrl.jumpOffClimbPressed ??
+      (ctrl.movement.moveX !== 0 && ctrl.movement.jumpPressed);
+    this.updateActorClimbState(
+      actor,
+      ctrl.verticalMove,
+      wantsJumpOffClimb,
+      bp
+    );
 
     const nearCrystal = bp.crystal
       ? Math.hypot(sprite.x - bp.crystal.x, sprite.y - bp.crystal.y) <= 95
@@ -1333,6 +1323,45 @@ export class GameScene extends Phaser.Scene {
       return "moss";
     }
     return "stone";
+  }
+
+  private updateActorClimbState(
+    actor: LocalCharacterActor,
+    verticalMove: -1 | 0 | 1,
+    jumpOffClimbPressed: boolean,
+    bp: RoomBlueprint
+  ): void {
+    const sprite = actor.controller.getSprite();
+    const body = sprite.body as Phaser.Physics.Arcade.Body;
+    const grounded = body.blocked.down || body.touching.down;
+    const activeZone = bp.climbZones.find(
+      (z) =>
+        sprite.x >= z.x &&
+        sprite.x <= z.x + z.width &&
+        sprite.y - 24 >= z.y &&
+        sprite.y - 24 <= z.y + z.height
+    );
+
+    if (!activeZone) {
+      actor.isClimbing = false;
+      return;
+    }
+
+    if (!actor.isClimbing && verticalMove !== 0) {
+      // Pressing Up near the top rim of a climb zone jumps normally instead of grabbing air;
+      // pressing Down on solid floor lets players crouch/interact rather than sticking to a ladder.
+      const canGrabUp = verticalMove < 0 && sprite.y > activeZone.y + 44;
+      const canGrabDown = verticalMove > 0 && !grounded;
+      if (canGrabUp || canGrabDown) {
+        actor.isClimbing = true;
+      }
+    }
+
+    if (actor.isClimbing && jumpOffClimbPressed) {
+      actor.isClimbing = false;
+    } else if (actor.isClimbing && verticalMove > 0 && grounded) {
+      actor.isClimbing = false;
+    }
   }
 
   private isInsideAnyZone(x: number, y: number, zones: RectBounds[]): boolean {

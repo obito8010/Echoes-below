@@ -57,9 +57,9 @@ function makeStandardBlueprint(opts: {
     });
   }
 
-  // Upper seal platform + approach steps
+  // Upper seal platform + approach step
   colliders.push(
-    { left: 380, top: 670, width: 160, height: 38, mossyTop: true, cracked: true },
+    { left: 340, top: 670, width: 145, height: 38, mossyTop: true, cracked: true },
     {
       left: opts.plateAX - 110,
       top: opts.plateAY + 18,
@@ -70,10 +70,10 @@ function makeStandardBlueprint(opts: {
     }
   );
 
-  const climbX = opts.plateAX - 100;
+  const climbX = opts.plateAX - 158;
   const climbTop = opts.plateAY + 18;
   const climbZones = [
-    { x: climbX, y: climbTop, width: 42, height: 760 - climbTop },
+    { x: climbX, y: climbTop - 32, width: 44, height: 760 - (climbTop - 32) },
   ];
 
   const transitions: LevelTransitionSpec[] = [];
@@ -191,8 +191,8 @@ export const WORLD_BLUEPRINTS: Record<string, RoomBlueprint> = {
       { left: 1860, top: 580, width: 220, height: 40, mossyTop: true, cracked: true },
     ],
     climbZones: [
-      { x: 1865, y: 580, width: 42, height: 180 },
-      { x: 1735, y: 205, width: 42, height: 305 },
+      { x: 1814, y: 548, width: 44, height: 212 },
+      { x: 1735, y: 198, width: 42, height: 312 },
     ],
     waterZones: [{ x: 660, y: 760, width: 320, height: 70 }],
     metalZones: [{ x: 2020, y: 742, width: 210, height: 26 }],
@@ -281,13 +281,14 @@ export const WORLD_BLUEPRINTS: Record<string, RoomBlueprint> = {
       { left: 0, top: 760, width: 340, height: 360, mossyTop: true, cracked: false },
       { left: 340, top: 1055, width: 120, height: 65, mossyTop: false, cracked: true },
       { left: 460, top: 760, width: 1940, height: 360, mossyTop: true, cracked: false },
-      // Upper maintenance loft & hidden vent cache shelf
-      { left: 185, top: 540, width: 725, height: 32, mossyTop: false, cracked: true },
+      // Upper maintenance loft split cleanly around ladder hatch (625..697) & hidden vent shelf
+      { left: 185, top: 540, width: 440, height: 32, mossyTop: false, cracked: true },
+      { left: 697, top: 540, width: 213, height: 32, mossyTop: false, cracked: true },
       { left: 498, top: 240, width: 44, height: 180, cracked: true },
       // Stepping stone up from west floor toward upper cache
       { left: 130, top: 650, width: 115, height: 28, cracked: true },
     ],
-    climbZones: [{ x: 640, y: 540, width: 42, height: 220 }],
+    climbZones: [{ x: 640, y: 508, width: 42, height: 252 }],
     waterZones: [],
     metalZones: [],
     hideZones: [],
@@ -394,7 +395,7 @@ export const WORLD_BLUEPRINTS: Record<string, RoomBlueprint> = {
       { left: 610, top: 550, width: 260, height: 40, mossyTop: true, cracked: true },
       { left: 960, top: 500, width: 240, height: 36, mossyTop: true, cracked: true },
     ],
-    climbZones: [{ x: 625, y: 550, width: 42, height: 210 }],
+    climbZones: [{ x: 564, y: 518, width: 44, height: 242 }],
     waterZones: [],
     metalZones: [{ x: 1080, y: 742, width: 180, height: 24 }],
     hideZones: [

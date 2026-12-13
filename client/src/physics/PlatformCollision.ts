@@ -21,8 +21,8 @@ export class PlatformCollision {
     width: number,
     height: number
   ): Phaser.GameObjects.Zone {
-    const safeWidth = Math.max(36, width);
-    const safeHeight = Math.max(36, height);
+    const safeWidth = Math.max(24, width);
+    const safeHeight = Math.max(24, height);
     const centerX = left + safeWidth / 2;
     const centerY = top + safeHeight / 2;
 
@@ -43,8 +43,8 @@ export class PlatformCollision {
     fillColor = 0x122229,
     strokeColor = 0x2a4a55
   ): Phaser.GameObjects.Rectangle {
-    const safeWidth = Math.max(36, width);
-    const safeHeight = Math.max(36, height);
+    const safeWidth = Math.max(24, width);
+    const safeHeight = Math.max(24, height);
     const centerX = left + safeWidth / 2;
     const centerY = top + safeHeight / 2;
 

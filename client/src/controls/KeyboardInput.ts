@@ -6,6 +6,7 @@ export type ExtendedControlsSnapshot = {
   verticalMove: -1 | 0 | 1;
   walkHeld: boolean;
   crouchHeld: boolean;
+  jumpOffClimbPressed: boolean;
   interactPressed: boolean;
   throwPebblePressed: boolean;
   hurtTestPressed: boolean;
@@ -17,6 +18,7 @@ export type SingleCharacterControls = {
   movement: MovementInput;
   verticalMove: -1 | 0 | 1;
   crouchHeld: boolean;
+  jumpOffClimbPressed?: boolean;
   interactPressed: boolean;
 };
 
@@ -118,6 +120,8 @@ export class KeyboardInput {
     const jumpJustReleased = !jumpHeld && this.wasJumpHeld;
     this.wasJumpHeld = jumpHeld;
 
+    const spacePressed = Phaser.Input.Keyboard.JustDown(this.spaceKey);
+
     return {
       movement: {
         moveX,
@@ -130,6 +134,7 @@ export class KeyboardInput {
       verticalMove,
       walkHeld,
       crouchHeld,
+      jumpOffClimbPressed: spacePressed || (moveX !== 0 && jumpPressed),
       interactPressed: Phaser.Input.Keyboard.JustDown(this.interactKey),
       throwPebblePressed: Phaser.Input.Keyboard.JustDown(this.throwKey),
       hurtTestPressed: Phaser.Input.Keyboard.JustDown(this.hurtKey),
@@ -185,6 +190,7 @@ export class KeyboardInput {
         },
         verticalMove: p1Vert,
         crouchHeld: p1ActionHeld,
+        jumpOffClimbPressed: p1MoveX !== 0 && p1JumpPressed,
         interactPressed: Phaser.Input.Keyboard.JustDown(this.sKey),
       },
       player2: {
@@ -198,6 +204,7 @@ export class KeyboardInput {
         },
         verticalMove: p2Vert,
         crouchHeld: p2ActionHeld,
+        jumpOffClimbPressed: p2MoveX !== 0 && p2JumpPressed,
         interactPressed: Phaser.Input.Keyboard.JustDown(this.jP2ActionKey),
       },
       switchCameraPressed: Phaser.Input.Keyboard.JustDown(this.switchKey),
