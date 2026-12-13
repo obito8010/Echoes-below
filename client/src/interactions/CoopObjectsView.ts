@@ -196,6 +196,9 @@ export class CoopObjectsView {
     // Mechanical Levers
     for (const lv of blueprint.levers ?? []) {
       this.track(
+        scene.add.circle(lv.x, lv.y - 14, 28, 0x2dd4bf, 0.1).setDepth(3)
+      );
+      this.track(
         scene.add
           .rectangle(lv.x, lv.y - 8, 36, 16, 0x1c2b33)
           .setStrokeStyle(1.5, 0x456b78, 0.9)
@@ -325,6 +328,10 @@ export class CoopObjectsView {
         hazardGlow.moveTo(h.x + 2, h.y + 1);
         hazardGlow.lineTo(h.x + h.width - 2, h.y + 1);
         hazardGlow.strokePath();
+        hazardGlow.fillStyle(0xa7f3d0, 0.72);
+        for (let bx = h.x + 14; bx < h.x + h.width - 10; bx += 26) {
+          hazardGlow.fillCircle(bx, h.y + 6, 2.5);
+        }
       } else {
         hazardGlow.fillStyle(0xfca5a5, 0.85);
         for (let tx = h.x + 8; tx < h.x + h.width - 6; tx += 16) {
@@ -383,6 +390,16 @@ export class CoopObjectsView {
         dirGfx.moveTo(t.x - 14, cy - dy * 0.5);
         dirGfx.lineTo(t.x, cy + dy);
         dirGfx.lineTo(t.x + 14, cy - dy * 0.5);
+        dirGfx.strokePath();
+      } else if (dir === "east" || dir === "west") {
+        const dirGfx = this.track(scene.add.graphics().setDepth(5));
+        dirGfx.lineStyle(2, borderColor, 0.58);
+        const cy = t.y + t.height * 0.5;
+        const dx = dir === "east" ? 8 : -8;
+        dirGfx.beginPath();
+        dirGfx.moveTo(t.x - dx * 0.6, cy - 11);
+        dirGfx.lineTo(t.x + dx, cy);
+        dirGfx.lineTo(t.x - dx * 0.6, cy + 11);
         dirGfx.strokePath();
       }
 

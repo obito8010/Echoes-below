@@ -29,6 +29,7 @@ export type WorldMapEdge = {
   from: WorldRegionId;
   to: WorldRegionId;
   requiredFlag?: string;
+  secretTransitionKey?: string;
   label: string;
 };
 
@@ -187,5 +188,11 @@ export const WORLD_MAP_EDGES: WorldMapEdge[] = [
   { from: "shelter", to: "forgotten_passage", requiredFlag: "lever_shelter_east", label: "Copper Bulkhead" },
   { from: "shelter", to: "overgrowth", requiredFlag: "shortcut_overgrowth_to_shelter", label: "Canopy Balcony Loop" },
   { from: "forgotten_passage", to: "overgrowth", requiredFlag: "shortcut_passage_east", label: "Root Wall" },
+  {
+    from: "forgotten_passage",
+    to: "broken_chasm",
+    secretTransitionKey: "room_03:r3_secret_exit",
+    label: "Canopy Secret Route",
+  },
   { from: "overgrowth", to: "broken_chasm", requiredFlag: "lever_overgrowth_east", label: "Root Sluice Gate" },
 ];

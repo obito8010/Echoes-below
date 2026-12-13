@@ -87,6 +87,7 @@ export class WorldMapOverlay {
       ...ws.unlockedPassages,
     ]);
     const shelters = new Set(ws.activatedShelters);
+    const exploredTransitions = new Set(ws.exploredTransitions);
 
     const centerOf = (id: WorldRegionId) => {
       const r = WORLD_MAP_REGIONS[id];
@@ -104,6 +105,13 @@ export class WorldMapOverlay {
       const toDisc = discovered.has(edge.to);
       if (!fromDisc && !toDisc) {
         continue;
+      }
+
+      // Never spoil hidden secret transitions until actually traversed by the team
+      if (edge.secretTransitionKey) {
+        if (!fromDisc || !toDisc || !exploredTransitions.has(edge.secretTransitionKey)) {
+          continue;
+        }
       }
 
       const a = centerOf(edge.from);

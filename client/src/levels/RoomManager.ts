@@ -93,6 +93,11 @@ export class RoomManager {
         g.lineBetween(vx, extraClimb.y, vx, extraClimb.y + extraClimb.height);
         g.lineStyle(2, 0x5eead4, 0.55);
         g.lineBetween(vx - 4, extraClimb.y + 8, vx + 4, extraClimb.y + extraClimb.height - 8);
+        g.fillStyle(0x5eead4, 0.42);
+        for (let ly = extraClimb.y + 22; ly < extraClimb.y + extraClimb.height - 14; ly += 32) {
+          g.fillEllipse(vx - 7, ly, 8, 4);
+          g.fillEllipse(vx + 7, ly + 12, 8, 4);
+        }
         ownedDisplayObjects.push(g);
       }
     } else if (isShelter) {

@@ -29,7 +29,11 @@ import {
   type WorldSnapshot,
 } from "../network/GameplaySync";
 import { ServerConnection } from "../network/ServerConnection";
-import { PlatformCollision } from "../physics/PlatformCollision";
+import {
+  CRAWL_BODY_SIZE,
+  PlatformCollision,
+  STANDING_BODY_SIZE,
+} from "../physics/PlatformCollision";
 import { SettingsStore } from "../ui/SettingsStore";
 import { WorldMapOverlay } from "../ui/WorldMapOverlay";
 
@@ -46,6 +50,9 @@ type LocalCharacterActor = {
   controller: PlayerController;
   animator: CharacterAnimator;
   isClimbing: boolean;
+  isCrawlHitboxActive: boolean;
+  standOffsetX: number;
+  standOffsetY: number;
   wasInWater: boolean;
   lastSafePos: { x: number; y: number };
 };
@@ -369,6 +376,10 @@ export class GameScene extends Phaser.Scene {
         0x2dd4bf
       );
       this.followCamera.follow(this.localActor.controller.getSprite(), true);
+      this.localDiscoveredRegions.add(bp.regionId ?? bp.roomId);
+      if (this.soloSecondaryActor) {
+        this.updateLocalCoopWorld(loaded, this.localActor, this.soloSecondaryActor);
+      }
     }
 
     this.isRoomReady = true;
@@ -431,6 +442,7 @@ export class GameScene extends Phaser.Scene {
         const myPos =
           this.localActor.slot === 1 ? payload.spawnA : payload.spawnB;
         this.localActor.isClimbing = false;
+        this.applyStandingHitbox(this.localActor);
         this.localActor.wasInWater = false;
         this.localActor.lastSafePos = { x: myPos.x, y: myPos.y };
         this.localActor.controller.resetPosition(myPos.x, myPos.y);
@@ -559,10 +571,28 @@ export class GameScene extends Phaser.Scene {
     }
 
     const bp = activeRoom.blueprint;
-    const controls = this.keyboardInput.readAll();
-    if (controls.mapTogglePressed) {
+    const rawControls = this.keyboardInput.readAll();
+    const mapWasOpen = Boolean(this.worldMapOverlay?.isOpen());
+    if (rawControls.mapTogglePressed || (mapWasOpen && rawControls.mapClosePressed)) {
       this.toggleWorldMap();
     }
+    const mapOpen = Boolean(this.worldMapOverlay?.isOpen());
+    const controls = mapOpen
+      ? {
+          movement: IDLE_INPUT,
+          verticalMove: 0 as const,
+          walkHeld: false,
+          crouchHeld: false,
+          jumpOffClimbPressed: false,
+          interactPressed: false,
+          throwPebblePressed: false,
+          hurtTestPressed: false,
+          soundTestPressed: false,
+          switchPressed: false,
+          mapTogglePressed: false,
+          mapClosePressed: false,
+        }
+      : rawControls;
     const sprite = this.localActor.controller.getSprite();
 
     const inWater = this.isInsideAnyZone(sprite.x, sprite.y - 20, bp.waterZones);
@@ -572,13 +602,18 @@ export class GameScene extends Phaser.Scene {
       controls.jumpOffClimbPressed,
       bp
     );
+    const effectiveCrawling = this.updateActorCrawlHitbox(
+      this.localActor,
+      controls.crouchHeld,
+      !this.localActor.isClimbing && !inWater
+    );
 
     let envMode: MovementEnvironmentMode = "normal";
     if (this.localActor.isClimbing) {
       envMode = "climbing";
     } else if (inWater) {
       envMode = "swimming";
-    } else if (controls.crouchHeld) {
+    } else if (effectiveCrawling) {
       envMode = "crawling";
     }
 
@@ -685,6 +720,18 @@ export class GameScene extends Phaser.Scene {
       this.hudAnimStateEl.textContent = animState;
     }
 
+    const body = sprite.body as Phaser.Physics.Arcade.Body;
+    if (motion.isGrounded && !inWater && (!this.localActor.isCrawlHitboxActive || this.collision.hasOverheadStandingClearance(body))) {
+      this.localActor.lastSafePos = { x: sprite.x, y: sprite.y - 8 };
+    }
+    if (sprite.y > bp.pitThresholdY) {
+      this.applyStandingHitbox(this.localActor);
+      this.localActor.controller.resetPosition(
+        this.localActor.lastSafePos.x,
+        this.localActor.lastSafePos.y
+      );
+    }
+
     const snapWs = this.latestWorldSnapshot?.worldState;
     const openedFlags = new Set([
       ...(snapWs?.activatedLevers ?? []),
@@ -708,11 +755,20 @@ export class GameScene extends Phaser.Scene {
 
     if (useDualKeyboard && this.soloSecondaryActor) {
       const dual = this.keyboardInput.readLocalTwoPlayer();
-      if (dual.mapTogglePressed) {
+      const mapWasOpen = Boolean(this.worldMapOverlay?.isOpen());
+      if (dual.mapTogglePressed || (mapWasOpen && dual.mapClosePressed)) {
         this.toggleWorldMap();
       }
+      const mapOpen = Boolean(this.worldMapOverlay?.isOpen());
+      const idleChar: SingleCharacterControls = {
+        movement: IDLE_INPUT,
+        verticalMove: 0,
+        crouchHeld: false,
+        jumpOffClimbPressed: false,
+        interactPressed: false,
+      };
 
-      if (dual.switchCameraPressed) {
+      if (!mapOpen && dual.switchCameraPressed) {
         this.localCameraFocusSlot = this.localCameraFocusSlot === 1 ? 2 : 1;
         const target =
           this.localCameraFocusSlot === 2
@@ -724,13 +780,13 @@ export class GameScene extends Phaser.Scene {
 
       const p1Anim = this.stepLocalControlledActor(
         this.localActor,
-        dual.player1,
+        mapOpen ? idleChar : dual.player1,
         delta,
         activeRoom
       );
       this.stepLocalControlledActor(
         this.soloSecondaryActor,
-        dual.player2,
+        mapOpen ? idleChar : dual.player2,
         delta,
         activeRoom
       );
@@ -743,10 +799,28 @@ export class GameScene extends Phaser.Scene {
       return;
     }
 
-    const controls = this.keyboardInput.readAll();
-    if (controls.mapTogglePressed) {
+    const rawControls = this.keyboardInput.readAll();
+    const mapWasOpen = Boolean(this.worldMapOverlay?.isOpen());
+    if (rawControls.mapTogglePressed || (mapWasOpen && rawControls.mapClosePressed)) {
       this.toggleWorldMap();
     }
+    const mapOpen = Boolean(this.worldMapOverlay?.isOpen());
+    const controls = mapOpen
+      ? {
+          movement: IDLE_INPUT,
+          verticalMove: 0 as const,
+          walkHeld: false,
+          crouchHeld: false,
+          jumpOffClimbPressed: false,
+          interactPressed: false,
+          throwPebblePressed: false,
+          hurtTestPressed: false,
+          soundTestPressed: false,
+          switchPressed: false,
+          mapTogglePressed: false,
+          mapClosePressed: false,
+        }
+      : rawControls;
 
     if (controls.switchPressed && this.soloSecondaryActor) {
       const temp = this.localActor;
@@ -877,13 +951,18 @@ export class GameScene extends Phaser.Scene {
     }
 
     const wantsCrouch = ctrl.crouchHeld && !nearCrystal && !nearNpc && !nearLever && !nearShortcut;
+    const effectiveCrawling = this.updateActorCrawlHitbox(
+      actor,
+      wantsCrouch,
+      !actor.isClimbing && !inWater
+    );
 
     let envMode: MovementEnvironmentMode = "normal";
     if (actor.isClimbing) {
       envMode = "climbing";
     } else if (inWater) {
       envMode = "swimming";
-    } else if (wantsCrouch) {
+    } else if (effectiveCrawling) {
       envMode = "crawling";
     }
 
@@ -932,10 +1011,12 @@ export class GameScene extends Phaser.Scene {
       interactRequested: triggerInteract,
     });
 
-    if (motion.isGrounded && !inWater) {
+    const body = sprite.body as Phaser.Physics.Arcade.Body;
+    if (motion.isGrounded && !inWater && (!actor.isCrawlHitboxActive || this.collision.hasOverheadStandingClearance(body))) {
       actor.lastSafePos = { x: sprite.x, y: sprite.y - 8 };
     }
     if (sprite.y > bp.pitThresholdY) {
+      this.applyStandingHitbox(actor);
       actor.controller.resetPosition(actor.lastSafePos.x, actor.lastSafePos.y);
     }
 
@@ -1149,12 +1230,14 @@ export class GameScene extends Phaser.Scene {
         loaded.blueprint.spawns[spawnKey] ?? loaded.blueprint.spawns.default;
       if (this.localActor) {
         this.localActor.isClimbing = false;
+        this.applyStandingHitbox(this.localActor);
         this.localActor.wasInWater = false;
         this.localActor.lastSafePos = { x: spawn.spawnA.x, y: spawn.spawnA.y };
         this.localActor.controller.resetPosition(spawn.spawnA.x, spawn.spawnA.y);
       }
       if (this.soloSecondaryActor) {
         this.soloSecondaryActor.isClimbing = false;
+        this.applyStandingHitbox(this.soloSecondaryActor);
         this.soloSecondaryActor.wasInWater = false;
         this.soloSecondaryActor.lastSafePos = { x: spawn.spawnB.x, y: spawn.spawnB.y };
         this.soloSecondaryActor.controller.resetPosition(spawn.spawnB.x, spawn.spawnB.y);
@@ -1276,9 +1359,11 @@ export class GameScene extends Phaser.Scene {
     sprite.setOrigin(0.5, 1);
     sprite.setDepth(10);
 
+    const standOffsetX = manifest.bodyOffsetX ?? 16;
+    const standOffsetY = manifest.bodyOffsetY ?? 14;
     const body = sprite.body as Phaser.Physics.Arcade.Body;
-    body.setSize(32, 48);
-    body.setOffset(manifest.bodyOffsetX ?? 16, manifest.bodyOffsetY ?? 14);
+    body.setSize(STANDING_BODY_SIZE.width, STANDING_BODY_SIZE.height, false);
+    body.setOffset(standOffsetX, standOffsetY);
 
     this.collision.bindCharacter(sprite);
 
@@ -1291,6 +1376,9 @@ export class GameScene extends Phaser.Scene {
       controller,
       animator,
       isClimbing: false,
+      isCrawlHitboxActive: false,
+      standOffsetX,
+      standOffsetY,
       wasInWater: false,
       lastSafePos: { x, y },
     };
@@ -1370,6 +1458,50 @@ export class GameScene extends Phaser.Scene {
       return "moss";
     }
     return "stone";
+  }
+
+  private applyStandingHitbox(actor: LocalCharacterActor): void {
+    const sprite = actor.controller.getSprite();
+    const body = sprite.body as Phaser.Physics.Arcade.Body;
+    if (actor.isCrawlHitboxActive) {
+      body.setSize(STANDING_BODY_SIZE.width, STANDING_BODY_SIZE.height, false);
+      body.setOffset(actor.standOffsetX, actor.standOffsetY);
+      actor.isCrawlHitboxActive = false;
+    }
+  }
+
+  private updateActorCrawlHitbox(
+    actor: LocalCharacterActor,
+    wantsCrouch: boolean,
+    canCrawlHere: boolean
+  ): boolean {
+    const sprite = actor.controller.getSprite();
+    const body = sprite.body as Phaser.Physics.Arcade.Body;
+    const grounded = body.blocked.down || body.touching.down;
+    const deltaH = STANDING_BODY_SIZE.height - CRAWL_BODY_SIZE.height;
+    const crawlOffsetX = actor.standOffsetX - 1;
+    const crawlOffsetY = actor.standOffsetY + deltaH;
+
+    if (canCrawlHere && wantsCrouch && (grounded || actor.isCrawlHitboxActive)) {
+      if (!actor.isCrawlHitboxActive) {
+        body.setSize(CRAWL_BODY_SIZE.width, CRAWL_BODY_SIZE.height, false);
+        body.setOffset(crawlOffsetX, crawlOffsetY);
+        actor.isCrawlHitboxActive = true;
+      }
+      return true;
+    }
+
+    if (actor.isCrawlHitboxActive) {
+      const canStand = this.collision.hasOverheadStandingClearance(body);
+      if (!canStand) {
+        return true;
+      }
+      body.setSize(STANDING_BODY_SIZE.width, STANDING_BODY_SIZE.height, false);
+      body.setOffset(actor.standOffsetX, actor.standOffsetY);
+      actor.isCrawlHitboxActive = false;
+    }
+
+    return false;
   }
 
   private updateActorClimbState(

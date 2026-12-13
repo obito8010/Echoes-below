@@ -286,6 +286,8 @@ export const WORLD_BLUEPRINTS: Record<string, RoomBlueprint> = {
       { left: 185, top: 540, width: 440, height: 32, mossyTop: false, cracked: true },
       { left: 697, top: 540, width: 213, height: 32, mossyTop: false, cracked: true },
       { left: 498, top: 240, width: 44, height: 180, cracked: true },
+      // Ruined crawl-duct lintel guarding upper vent cache (36px crawl gap: y 504..540)
+      { left: 330, top: 420, width: 86, height: 84, cracked: true },
       // Stepping stone up from west floor toward upper cache
       { left: 130, top: 650, width: 115, height: 28, cracked: true },
       // East balcony & approach step connecting back into The Overgrowth canopy loop

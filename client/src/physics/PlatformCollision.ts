@@ -1,5 +1,56 @@
 import Phaser from "phaser";
 
+export type BodyRectBounds = {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+  enabled?: boolean;
+};
+
+export const STANDING_BODY_SIZE = {
+  width: 32,
+  height: 48,
+  offsetX: 48,
+  offsetY: 74,
+} as const;
+
+export const CRAWL_BODY_SIZE = {
+  width: 34,
+  height: 28,
+  offsetX: 47,
+  offsetY: 94,
+} as const;
+
+/**
+ * Pure clearance test verifying whether a crawling character (28px tall)
+ * has enough unobstructed overhead headroom to expand back to 48px standing height.
+ */
+export function canStandFromCrawl(
+  bodyLeft: number,
+  bodyWidth: number,
+  bodyBottom: number,
+  solids: ReadonlyArray<BodyRectBounds>
+): boolean {
+  const centerX = bodyLeft + bodyWidth * 0.5;
+  const standLeft = centerX - STANDING_BODY_SIZE.width * 0.5 + 2;
+  const standRight = centerX + STANDING_BODY_SIZE.width * 0.5 - 2;
+  const standTop = bodyBottom - STANDING_BODY_SIZE.height + 2;
+  const standBottom = bodyBottom - CRAWL_BODY_SIZE.height;
+
+  for (const s of solids) {
+    if (s.enabled === false) {
+      continue;
+    }
+    const overlapsX = standRight > s.left && standLeft < s.right;
+    const overlapsY = standBottom > s.top && standTop < s.bottom;
+    if (overlapsX && overlapsY) {
+      return false;
+    }
+  }
+  return true;
+}
+
 /**
  * Manages solid environmental colliders (ground, floating platforms, walls, ceilings).
  * Keeps physics collision bodies separate from visual art layers.
@@ -63,6 +114,23 @@ export class PlatformCollision {
 
   bindCharacter(sprite: Phaser.Physics.Arcade.Sprite): Phaser.Physics.Arcade.Collider {
     return this.scene.physics.add.collider(sprite, this.solids);
+  }
+
+  hasOverheadStandingClearance(body: Phaser.Physics.Arcade.Body): boolean {
+    const rects: BodyRectBounds[] = [];
+    for (const child of this.solids.getChildren()) {
+      const b = child.body as Phaser.Physics.Arcade.StaticBody | undefined;
+      if (b && b.enable) {
+        rects.push({
+          left: b.x,
+          top: b.y,
+          right: b.right,
+          bottom: b.bottom,
+          enabled: true,
+        });
+      }
+    }
+    return canStandFromCrawl(body.x, body.width, body.bottom, rects);
   }
 
   getGroup(): Phaser.Physics.Arcade.StaticGroup {

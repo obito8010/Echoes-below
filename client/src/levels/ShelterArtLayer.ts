@@ -217,6 +217,13 @@ export class ShelterArtLayer {
     vault.lineStyle(2, 0x34d399, 0.48);
     vault.lineBetween(2192, 348, 2184, 412);
     vault.lineBetween(2268, 348, 2274, 424);
+
+    // Subtle maintenance crawl-duct highlight under stone lintel (x: 330..416, y: 504..540)
+    vault.fillStyle(0xfbbf24, 0.08);
+    vault.fillRect(326, 504, 94, 36);
+    vault.lineStyle(1.5, 0xfbbf24, 0.36);
+    vault.lineBetween(332, 505, 414, 505);
+    vault.lineBetween(328, 538, 418, 538);
   }
 
   private createForegroundStone(blocks: StoneBlockSpec[]): void {
