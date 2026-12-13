@@ -23,6 +23,8 @@ export type CharacterAnimState =
   | "idle_stretch"
   | "idle_yawn"
   | "idle_confused"
+  | "idle_wave"
+  | "idle_look_partner"
   | "head_pat"
   | "head_pat_react"
   | "worried_idle";

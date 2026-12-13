@@ -15,22 +15,34 @@ type AmberVesselGlow = {
   speed: number;
 };
 
+type WaterfallRibbon = {
+  rect: Phaser.GameObjects.Rectangle;
+  baseY: number;
+  speed: number;
+  maxOffset: number;
+};
+
 /**
- * Atmospheric organic visual layer for Location 2: THE ROOTBOUND SANCTUARY.
- * A forgotten refuge woven inside the hollow remains of a colossal ancient tree:
- * curving root vaults, moss-draped platforms, old dormitory alcoves,
- * workshop amber vessels, lower cistern water pool, and Sanctuary hearth.
- * Pure visual layer — zero physics colliders and zero embedded text.
+ * Hand-crafted atmospheric visual layer for Location 2: THE ROOTBOUND SANCTUARY.
+ * A forgotten refuge woven inside the hollow remains of a colossal underground tree.
+ * Combines deep parallax cavern architecture, distant ruins & waterfall, structural
+ * curved root supports, moss-draped stone terraces, carved landmarks (Giant Sealed
+ * Sanctuary Door, Broken Guardian Statue, Dormant Amber Root-Crystal, Old Dormitory,
+ * Root Bridge), and warm amber safe-hearth illumination.
+ *
+ * Purely visual — contains zero physics colliders and zero embedded text.
  */
 export class ShelterArtLayer {
   private readonly ownedObjects: Phaser.GameObjects.GameObject[] = [];
   private readonly ownedTweens: Phaser.Tweens.Tween[] = [];
   private readonly warmMotes: WarmMote[] = [];
   private readonly vesselGlows: AmberVesselGlow[] = [];
+  private readonly waterfallRibbons: WaterfallRibbon[] = [];
 
   private lanternRig: Phaser.GameObjects.Container | null = null;
   private lanternCoreGlow: Phaser.GameObjects.Arc | null = null;
   private lanternAura: Phaser.GameObjects.Ellipse | null = null;
+  private rootCrystalHalo: Phaser.GameObjects.Arc | null = null;
   private cisternSurface: Phaser.GameObjects.Graphics | null = null;
   private caretakerRig: Phaser.GameObjects.Container | null = null;
   private caretakerStaffGlow: Phaser.GameObjects.Arc | null = null;
@@ -59,9 +71,11 @@ export class ShelterArtLayer {
     this.ownedObjects.length = 0;
     this.warmMotes.length = 0;
     this.vesselGlows.length = 0;
+    this.waterfallRibbons.length = 0;
     this.lanternRig = null;
     this.lanternCoreGlow = null;
     this.lanternAura = null;
+    this.rootCrystalHalo = null;
     this.cisternSurface = null;
     this.caretakerRig = null;
     this.caretakerStaffGlow = null;
@@ -75,9 +89,11 @@ export class ShelterArtLayer {
     npcPos: { x: number; y: number },
     waterZone?: { x: number; y: number; width: number; height: number }
   ): void {
-    this.createRootboundBackdrop(worldWidth, worldHeight);
-    this.createSevenSanctuaryZones(worldHeight, waterZone);
-    this.createRootboundTerrain(blocks);
+    this.createParallaxCavernBackdrop(worldWidth, worldHeight);
+    this.createStorytellingLandmarks(worldHeight, waterZone);
+    this.createPlatformStructuralSupports();
+    this.createNaturalForegroundTerrain(blocks);
+    this.createRestrainedFungiClusters();
     if (climbVine) {
       this.createBraidedRootVine(climbVine);
     }
@@ -85,7 +101,7 @@ export class ShelterArtLayer {
     this.createAmberRootLantern(945, 455);
     this.createRootWorkshopProps(1195, 760);
     this.createCaretakerNpc(npcPos.x, npcPos.y);
-    this.createWarmSanctuaryMotes(worldWidth);
+    this.createWarmSanctuaryEmbers(worldWidth);
   }
 
   playCaretakerReaction(): void {
@@ -117,252 +133,510 @@ export class ShelterArtLayer {
 
   update(deltaMs: number): void {
     const dt = Math.min(deltaMs, 50) / 1000;
-    this.animPhase += dt * 1.85;
+    this.animPhase += dt * 1.8;
 
     if (this.lanternRig) {
-      this.lanternRig.setAngle(Math.sin(this.animPhase * 0.85) * 3.0);
+      this.lanternRig.setAngle(Math.sin(this.animPhase * 0.8) * 2.8);
     }
     if (this.lanternCoreGlow) {
-      this.lanternCoreGlow.setScale(0.86 + 0.14 * Math.sin(this.animPhase * 3.5));
+      this.lanternCoreGlow.setScale(0.88 + 0.12 * Math.sin(this.animPhase * 3.4));
     }
     if (this.lanternAura) {
-      this.lanternAura.alpha = 0.12 + 0.03 * Math.sin(this.animPhase * 2.3);
+      this.lanternAura.alpha = 0.13 + 0.03 * Math.sin(this.animPhase * 2.2);
+    }
+    if (this.rootCrystalHalo) {
+      this.rootCrystalHalo.alpha = 0.16 + 0.06 * Math.sin(this.animPhase * 1.9);
+      this.rootCrystalHalo.setScale(0.95 + 0.07 * Math.sin(this.animPhase * 1.9));
     }
     if (this.caretakerRig) {
       this.caretakerRig.y =
-        this.caretakerRig.getData("baseY") + Math.sin(this.animPhase * 0.9) * 1.2;
+        this.caretakerRig.getData("baseY") + Math.sin(this.animPhase * 0.85) * 1.1;
     }
     if (this.cisternSurface) {
-      this.cisternSurface.y = Math.sin(this.animPhase * 1.6) * 1.1;
+      this.cisternSurface.y = Math.sin(this.animPhase * 1.6) * 1.0;
+    }
+
+    for (const wf of this.waterfallRibbons) {
+      wf.rect.y += wf.speed * dt;
+      if (wf.rect.y > wf.baseY + wf.maxOffset) {
+        wf.rect.y = wf.baseY;
+      }
     }
 
     for (const v of this.vesselGlows) {
       v.phase += dt * v.speed;
-      v.dot.alpha = 0.42 + 0.5 * (0.5 + 0.5 * Math.sin(v.phase));
+      v.dot.alpha = 0.42 + 0.48 * (0.5 + 0.5 * Math.sin(v.phase));
     }
 
     for (const m of this.warmMotes) {
-      m.phase += dt * 1.5;
+      m.phase += dt * 1.4;
       m.shape.x += m.vx * dt;
       m.shape.y += m.vy * dt;
-      m.shape.alpha = m.baseAlpha * (0.52 + 0.48 * Math.sin(m.phase));
-      if (m.shape.y < 260) {
+      m.shape.alpha = m.baseAlpha * (0.5 + 0.5 * Math.sin(m.phase));
+      if (m.shape.y < 240) {
         m.shape.y = 758;
       }
     }
   }
 
-  private createRootboundBackdrop(worldWidth: number, worldHeight: number): void {
-    // Deep forest-charcoal & warm moss-emerald sky gradient inside the colossal hollow tree
-    const sky = this.trackObj(this.scene.add.graphics().setDepth(-20));
-    sky.fillGradientStyle(0x050b0e, 0x050b0e, 0x0f1f21, 0x091316, 1);
+  /**
+   * Multi-layered parallax cavern background: deep blue-black, desaturated purple haze,
+   * dusty blue ridges, far ruined stone spires, giant roots fading into darkness,
+   * and a distant underground waterfall misting into the abyss.
+   */
+  private createParallaxCavernBackdrop(
+    worldWidth: number,
+    worldHeight: number
+  ): void {
+    const sky = this.trackObj(this.scene.add.graphics().setDepth(-24));
+    sky.fillGradientStyle(0x0b0f1d, 0x0b0f1d, 0x13242b, 0x0f1b24, 1);
     sky.fillRect(0, 0, worldWidth, worldHeight);
 
-    // Distant colossal hollow-trunk heartwood ribs (parallax 0.35)
-    const farTrunks = this.trackObj(
-      this.scene.add.graphics().setDepth(-15).setScrollFactor(0.35, 0.78)
+    // Layer 1 (0.18 scroll): Desaturated purple mountain-cavern recesses & ancient sunken temple silhouette
+    const farVoid = this.trackObj(
+      this.scene.add.graphics().setDepth(-20).setScrollFactor(0.18, 0.55)
     );
-    for (let x = 90; x < worldWidth; x += 310) {
-      farTrunks.fillStyle(0x0a1619, 0.72);
-      farTrunks.fillEllipse(x, worldHeight * 0.58, 128, worldHeight * 1.05);
-      farTrunks.lineStyle(2, 0x1a3033, 0.35);
-      farTrunks.beginPath();
-      farTrunks.moveTo(x - 14, 140);
-      farTrunks.lineTo(x - 24, worldHeight);
-      farTrunks.moveTo(x + 18, 160);
-      farTrunks.lineTo(x + 28, worldHeight);
-      farTrunks.strokePath();
+    farVoid.fillStyle(0x16192c, 0.72);
+    for (let x = -40; x < worldWidth; x += 290) {
+      const peakY = 175 + ((x * 37) % 130);
+      farVoid.fillTriangle(
+        x - 130,
+        worldHeight,
+        x + 150,
+        worldHeight,
+        x + 20,
+        peakY
+      );
+    }
+    // Mysterious distant old structure barely visible in deep shadow
+    farVoid.fillStyle(0x131a29, 0.85);
+    farVoid.fillRect(920, 210, 220, 340);
+    farVoid.fillTriangle(900, 210, 1160, 210, 1030, 128);
+    farVoid.fillStyle(0x0b0f1d, 0.78);
+    farVoid.fillRoundedRect(972, 278, 116, 190, { tl: 58, tr: 58, bl: 0, br: 0 });
+    farVoid.lineStyle(1.5, 0x3b4863, 0.35);
+    farVoid.strokeRoundedRect(972, 278, 116, 190, { tl: 58, tr: 58, bl: 0, br: 0 });
+
+    // Distant shimmering underground waterfall & mist plume (parallax 0.24)
+    const wfX = 1480;
+    const wfGfx = this.trackObj(
+      this.scene.add.graphics().setDepth(-18).setScrollFactor(0.24, 0.65)
+    );
+    wfGfx.fillStyle(0x1e3845, 0.32);
+    wfGfx.fillRect(wfX - 28, 150, 56, 560);
+    wfGfx.fillStyle(0x64748b, 0.16);
+    wfGfx.fillEllipse(wfX, 710, 145, 42);
+    for (let i = 0; i < 6; i += 1) {
+      const r = this.trackObj(
+        this.scene.add
+          .rectangle(
+            wfX - 18 + i * 7,
+            175 + (i % 3) * 42,
+            2.5,
+            84,
+            0x7dd3fc,
+            0.16 + (i % 2) * 0.08
+          )
+          .setDepth(-17)
+          .setScrollFactor(0.24, 0.65)
+      );
+      this.waterfallRibbons.push({
+        rect: r,
+        baseY: 175,
+        speed: 135 + i * 18,
+        maxOffset: 440,
+      });
     }
 
-    // Mid-depth sweeping canopy root arches (parallax 0.6)
-    const midRoots = this.trackObj(
-      this.scene.add.graphics().setDepth(-10).setScrollFactor(0.6, 0.88)
+    // Layer 2 (0.36 scroll): Giant ancient tree roots disappearing into cavern depth & broken stone pillars
+    const farRoots = this.trackObj(
+      this.scene.add.graphics().setDepth(-15).setScrollFactor(0.36, 0.75)
     );
-    midRoots.fillStyle(0x0d1b1d, 0.82);
-    for (const archX of [320, 960, 1520, 2080]) {
-      midRoots.fillEllipse(archX, 130, 520, 240);
-      midRoots.lineStyle(5, 0x1f332e, 0.45);
-      midRoots.beginPath();
-      midRoots.moveTo(archX - 180, 120);
-      midRoots.lineTo(archX - 240, 620);
-      midRoots.moveTo(archX + 165, 110);
-      midRoots.lineTo(archX + 230, 590);
-      midRoots.strokePath();
+    for (let rx = 120; rx < worldWidth; rx += 340) {
+      farRoots.fillStyle(0x121d24, 0.85);
+      farRoots.fillPoints(
+        [
+          new Phaser.Geom.Point(rx - 52, 0),
+          new Phaser.Geom.Point(rx + 46, 0),
+          new Phaser.Geom.Point(rx + 84, 480),
+          new Phaser.Geom.Point(rx + 36, worldHeight),
+          new Phaser.Geom.Point(rx - 68, worldHeight),
+          new Phaser.Geom.Point(rx - 32, 420),
+        ],
+        true
+      );
+      farRoots.fillStyle(0x1b2b33, 0.45);
+      farRoots.fillEllipse(rx + 8, 520, 42, 420);
     }
 
-    // Dappled amber & pale-cyan light shafts filtering through upper canopy cracks
-    const beams = this.trackObj(this.scene.add.graphics().setDepth(-7));
-    for (const bx of [240, 740, 1020, 1380, 2120]) {
-      beams.fillStyle(bx === 1020 || bx === 1380 ? 0xf59e0b : 0x5eead4, 0.045);
+    // Broken fluted stone pillars & forgotten sanctuary arches swallowed by dusty-teal roots (scroll 0.52)
+    const midRuins = this.trackObj(
+      this.scene.add.graphics().setDepth(-11).setScrollFactor(0.52, 0.85)
+    );
+    for (const ax of [340, 860, 1460, 2020]) {
+      // Stone vault arch
+      midRuins.fillStyle(0x16242b, 0.82);
+      midRuins.fillRoundedRect(ax - 110, 240, 220, 520, { tl: 105, tr: 105, bl: 0, br: 0 });
+      midRuins.fillStyle(0x0c161e, 0.86);
+      midRuins.fillRoundedRect(ax - 76, 285, 152, 475, { tl: 76, tr: 76, bl: 0, br: 0 });
+      // Moss blanket along arch crown
+      midRuins.fillStyle(0x274036, 0.55);
+      midRuins.fillEllipse(ax, 244, 150, 22);
+      // Coiling roots gripping the broken arch
+      midRuins.lineStyle(9, 0x261c17, 0.82);
+      midRuins.beginPath();
+      midRuins.moveTo(ax - 118, 220);
+      midRuins.lineTo(ax - 88, 390);
+      midRuins.lineTo(ax - 102, 620);
+      midRuins.moveTo(ax + 115, 250);
+      midRuins.lineTo(ax + 82, 430);
+      midRuins.strokePath();
+    }
+
+    // Layer 3 (0.72 scroll): Deep cavern canopy roof, hanging root curtains, dappled sanctuary light beams
+    const nearCanopy = this.trackObj(
+      this.scene.add.graphics().setDepth(-8).setScrollFactor(0.72, 0.92)
+    );
+    nearCanopy.fillStyle(0x101c1f, 0.88);
+    for (let cx = 0; cx < worldWidth + 200; cx += 260) {
+      nearCanopy.fillEllipse(cx + 80, 72, 340, 195);
+      // Hanging vine/root curtains
+      nearCanopy.lineStyle(3, 0x2a241f, 0.65);
+      for (let vx = cx - 40; vx <= cx + 160; vx += 48) {
+        const dropLen = 90 + ((vx * 19) % 140);
+        nearCanopy.lineBetween(vx, 80, vx + (vx % 2 === 0 ? 6 : -6), 80 + dropLen);
+      }
+    }
+
+    // Dappled warm amber rays around Hearth/Workshop & cool dusty blue wisps near Cistern/Canopy
+    const beams = this.trackObj(this.scene.add.graphics().setDepth(-6));
+    for (const beam of [
+      { x: 540, color: 0x67e8f9, alpha: 0.035 },
+      { x: 960, color: 0xf59e0b, alpha: 0.055 },
+      { x: 1220, color: 0xfbbf24, alpha: 0.045 },
+      { x: 2140, color: 0x5eead4, alpha: 0.035 },
+    ]) {
+      beams.fillStyle(beam.color, beam.alpha);
       beams.fillPoints(
         [
-          new Phaser.Geom.Point(bx - 30, 40),
-          new Phaser.Geom.Point(bx + 42, 40),
-          new Phaser.Geom.Point(bx + 150, 760),
-          new Phaser.Geom.Point(bx - 65, 760),
+          new Phaser.Geom.Point(beam.x - 34, 40),
+          new Phaser.Geom.Point(beam.x + 38, 40),
+          new Phaser.Geom.Point(beam.x + 160, 760),
+          new Phaser.Geom.Point(beam.x - 75, 760),
         ],
         true
       );
     }
   }
 
-  private createSevenSanctuaryZones(
+  /**
+   * Landmarks anchored cleanly inside the Sanctuary world geometry (zero physics collision).
+   */
+  private createStorytellingLandmarks(
     worldHeight: number,
     waterZone?: { x: number; y: number; width: number; height: number }
   ): void {
-    const g = this.trackObj(this.scene.add.graphics().setDepth(-5));
+    const g = this.trackObj(this.scene.add.graphics().setDepth(-4));
 
-    // ZONE 1 — Main Entrance Hollow Arch (x: 40..250)
-    g.fillStyle(0x16221f, 0.88);
-    g.fillEllipse(135, 520, 220, 440);
-    g.fillStyle(0x060c0f, 0.94);
-    g.fillRoundedRect(62, 570, 130, 190, { tl: 64, tr: 64, bl: 0, br: 0 });
-    g.lineStyle(3, 0x3b4d3f, 0.72);
-    g.strokeRoundedRect(62, 570, 130, 190, { tl: 64, tr: 64, bl: 0, br: 0 });
+    // LANDMARK 1 — Giant Sealed Sanctuary Doorway tucked into the West Trunk Alcove (x: 195..325, y: 570..760)
+    g.fillStyle(0x1e2932, 0.96);
+    g.fillRoundedRect(195, 574, 126, 186, { tl: 63, tr: 63, bl: 0, br: 0 });
+    g.fillStyle(0x141d24, 0.98);
+    g.fillRoundedRect(211, 590, 94, 170, { tl: 47, tr: 47, bl: 0, br: 0 });
+    // Carved interlocking circular Sanctuary seal & subtle dormant amber glyph lines
+    g.lineStyle(2, 0x3b4a54, 0.72);
+    g.strokeCircle(258, 668, 30);
+    g.strokeCircle(258, 668, 17);
+    g.lineBetween(258, 594, 258, 756);
+    g.lineStyle(1.5, 0xd97706, 0.35);
+    g.strokeCircle(258, 668, 9);
+    // Ancient roots binding the sealed door edges
+    g.lineStyle(7, 0x2c2019, 0.92);
+    g.beginPath();
+    g.moveTo(188, 610);
+    g.lineTo(222, 650);
+    g.lineTo(205, 760);
+    g.moveTo(324, 600);
+    g.lineTo(294, 680);
+    g.lineTo(318, 760);
+    g.strokePath();
 
-    // ZONE 2 — Sanctuary Hearth Dome & Carved Tree Hollow Alcove (x: 740..1130)
-    g.fillStyle(0x0b1417, 0.9);
+    // LANDMARK 2 — Sanctuary Hearth Dome & Carved Faded Wall Carvings (x: 745..1160)
+    g.fillStyle(0x10191f, 0.9);
     g.fillRoundedRect(745, 425, 415, 335, { tl: 195, tr: 195, bl: 0, br: 0 });
-    g.lineStyle(4, 0x3b2c20, 0.72);
+    g.lineStyle(3, 0x3b2c20, 0.65);
     g.strokeRoundedRect(745, 425, 415, 335, { tl: 195, tr: 195, bl: 0, br: 0 });
-    // Sacred inlaid amber bark ring behind the hearth altar
-    g.lineStyle(2, 0xf59e0b, 0.34);
-    g.strokeCircle(920, 685, 62);
-    g.strokeCircle(920, 685, 42);
+    // Subtle carved root-echo rune frieze
+    g.lineStyle(1.6, 0xd97706, 0.25);
+    g.strokeCircle(920, 680, 56);
+    g.strokeCircle(920, 680, 36);
 
-    // ZONE 3 — Upper Root Canopy Vault & Hanging Moss Curtains (y: 160..540)
-    for (const canopyX of [740, 1080, 1390, 2160]) {
-      g.fillStyle(0x132622, 0.78);
-      g.fillEllipse(canopyX, 220, 260, 130);
-      g.lineStyle(2, 0x2dd4bf, 0.28);
-      for (let vx = canopyX - 95; vx <= canopyX + 95; vx += 38) {
-        g.lineBetween(vx, 220, vx + 4, 295 + (vx % 35));
-      }
-    }
-    // Curved upper canopy root supports joining canopy bridges
-    g.lineStyle(10, 0x281e17, 0.85);
-    g.lineBetween(910, 550, 1045, 492);
-    g.lineBetween(1180, 492, 1325, 448);
-    g.lineBetween(1485, 448, 1630, 520);
+    // LANDMARK 3 — Broken Ancient Guardian Statue beside Hearth approach (x: 785, y: 760)
+    g.fillStyle(0x28353d, 0.98);
+    g.fillRoundedRect(755, 738, 60, 22, 3); // weathered stone pedestal
+    g.fillPoints(
+      [
+        new Phaser.Geom.Point(764, 738),
+        new Phaser.Geom.Point(768, 688),
+        new Phaser.Geom.Point(782, 676),
+        new Phaser.Geom.Point(796, 686),
+        new Phaser.Geom.Point(804, 738),
+      ],
+      true
+    );
+    // Cracked stone halo fragment & creeping moss on broken statue shoulder
+    g.lineStyle(2, 0x475569, 0.58);
+    g.strokeCircle(784, 682, 16);
+    g.fillStyle(0x2d4d3e, 0.85);
+    g.fillEllipse(772, 692, 18, 9);
+    g.fillEllipse(798, 738, 22, 8);
 
-    // ZONE 4 — Old Dormitory Ruined Alcoves & Crawl Cache (x: 185..615, y: 400..540)
-    g.fillStyle(0x0b1518, 0.9);
-    g.fillRoundedRect(190, 412, 315, 128, { tl: 36, tr: 36, bl: 0, br: 0 });
-    // Weathered woven sleep nests / hanging cloth ribbons
-    g.fillStyle(0x3a281d, 0.9);
-    g.fillEllipse(245, 534, 62, 14);
-    g.fillEllipse(455, 534, 58, 12);
-    g.lineStyle(2, 0x78553a, 0.65);
-    g.lineBetween(215, 430, 225, 488);
-    g.lineBetween(475, 432, 466, 494);
-    // Warm subtle crawl-duct glow under the Dormitory lintel (330..416, y 504..540)
-    g.fillStyle(0xfbbf24, 0.09);
+    // LANDMARK 4 — Dormant Amber Crystal Embedded in Colossal Tree Root (x: 1126, y: 702)
+    this.rootCrystalHalo = this.trackObj(
+      this.scene.add.circle(1126, 696, 56, 0xf59e0b, 0.18).setDepth(-2)
+    );
+    // Arching root cradling the amber crystal
+    g.lineStyle(14, 0x2c1e16, 0.96);
+    g.beginPath();
+    g.moveTo(1090, 760);
+    g.lineTo(1112, 704);
+    g.lineTo(1148, 672);
+    g.lineTo(1168, 760);
+    g.strokePath();
+    const crystalGfx = this.trackObj(this.scene.add.graphics().setDepth(-3));
+    crystalGfx.fillStyle(0xb45309, 0.9);
+    crystalGfx.fillPoints(
+      [
+        new Phaser.Geom.Point(1126, 668),
+        new Phaser.Geom.Point(1139, 694),
+        new Phaser.Geom.Point(1131, 718),
+        new Phaser.Geom.Point(1114, 708),
+        new Phaser.Geom.Point(1115, 684),
+      ],
+      true
+    );
+    crystalGfx.fillStyle(0xfbbf24, 0.85);
+    crystalGfx.fillTriangle(1126, 671, 1134, 694, 1122, 708);
+
+    // LANDMARK 5 — Old Dormitory Abandoned Sleeping Alcoves & Hollow Tree-Trunk Crawl Tunnel (x: 190..505, y: 412..540)
+    g.fillStyle(0x101a1e, 0.88);
+    g.fillRoundedRect(190, 412, 310, 128, { tl: 40, tr: 40, bl: 0, br: 0 });
+    // Abandoned woven bedrolls & moss cushions
+    g.fillStyle(0x473021, 0.92);
+    g.fillEllipse(244, 534, 66, 14);
+    g.fillEllipse(456, 534, 62, 13);
+    g.fillStyle(0x284237, 0.75);
+    g.fillEllipse(230, 531, 26, 8);
+    // Warm guiding lantern glow through the hollow fallen log crawlspace (330..416, y: 504..540)
+    g.fillStyle(0xd97706, 0.11);
     g.fillRect(326, 504, 94, 36);
-    g.lineStyle(1.5, 0xfbbf24, 0.42);
-    g.lineBetween(332, 505, 414, 505);
 
-    // ZONE 5 — Root Workshop Wall Timber & Hanging Vials Backdrop (x: 1150..1620)
-    g.fillStyle(0x121c1d, 0.85);
-    g.fillRoundedRect(1145, 520, 470, 240, { tl: 44, tr: 44, bl: 0, br: 0 });
-    g.lineStyle(2, 0x3e2d20, 0.65);
-    g.strokeRoundedRect(1145, 520, 470, 240, { tl: 44, tr: 44, bl: 0, br: 0 });
-
-    // ZONE 6 — Lower Cistern Basin & Safe Traversable Drop Shaft (x: 340..635)
-    g.fillStyle(0x050a0d, 0.94);
+    // LANDMARK 6 — Lower Cistern Basin & Natural Drop-Shaft Well (x: 340..635)
+    g.fillStyle(0x091015, 0.94);
     g.fillRect(340, 760, 120, Math.max(200, worldHeight - 760));
-    // Natural carved stone & gnarled root rings framing drop shaft so it clearly reads safe
-    g.fillStyle(0x281e18, 0.95);
-    g.fillRoundedRect(322, 748, 22, 26, 6);
-    g.fillRoundedRect(456, 748, 22, 26, 6);
-    g.lineStyle(2, 0x5eead4, 0.56);
-    for (const guideY of [822, 898, 974]) {
-      g.lineBetween(346, guideY, 358, guideY + 6);
-      g.lineBetween(454, guideY, 442, guideY + 6);
-    }
-    // Luminous catch sill at bottom of drop shaft (y = 1055)
-    g.fillStyle(0x164e63, 0.28);
-    g.fillRect(342, 1020, 116, 35);
-    g.lineStyle(2, 0x5eead4, 0.72);
-    g.lineBetween(344, 1054, 456, 1054);
+    // Weathered stone chute rimstones & mossy guide notches (no harsh neon borders)
+    g.fillStyle(0x27363c, 0.95);
+    g.fillRoundedRect(320, 750, 24, 24, 5);
+    g.fillRoundedRect(456, 750, 24, 24, 5);
+    g.fillStyle(0x2b4a3e, 0.85);
+    g.fillEllipse(332, 751, 22, 7);
+    g.fillEllipse(468, 751, 22, 7);
+    // Soft pale-cyan mineral catch mist at y = 1055
+    g.fillStyle(0x164e63, 0.24);
+    g.fillRect(342, 1018, 116, 37);
+    g.lineStyle(2, 0x5eead4, 0.45);
+    g.lineBetween(346, 1054, 454, 1054);
 
-    // Lower Cistern glowing reflective pool inside x: 476..620
     if (waterZone) {
       const cistern = this.trackObj(this.scene.add.graphics().setDepth(3));
-      cistern.fillStyle(0x0e4d57, 0.42);
+      cistern.fillStyle(0x0f4752, 0.46);
       cistern.fillRect(waterZone.x, waterZone.y, waterZone.width, waterZone.height);
+      // Submerged mossy stones & mineral glow
+      cistern.fillStyle(0x182b32, 0.8);
+      cistern.fillEllipse(waterZone.x + 36, waterZone.y + waterZone.height - 6, 48, 14);
+      cistern.fillEllipse(waterZone.x + 106, waterZone.y + waterZone.height - 4, 38, 12);
 
       this.cisternSurface = this.trackObj(this.scene.add.graphics().setDepth(5));
-      this.cisternSurface.lineStyle(2, 0x67e8f9, 0.75);
+      this.cisternSurface.lineStyle(2, 0x67e8f9, 0.62);
       this.cisternSurface.lineBetween(
         waterZone.x + 2,
         waterZone.y,
         waterZone.x + waterZone.width - 2,
         waterZone.y
       );
-      this.cisternSurface.lineStyle(1, 0xa5f3fc, 0.35);
+      this.cisternSurface.lineStyle(1, 0xa5f3fc, 0.28);
       this.cisternSurface.lineBetween(
-        waterZone.x + 16,
-        waterZone.y + 12,
-        waterZone.x + waterZone.width - 22,
-        waterZone.y + 12
+        waterZone.x + 18,
+        waterZone.y + 11,
+        waterZone.x + waterZone.width - 24,
+        waterZone.y + 11
       );
     }
 
-    // ZONE 7 — Forgotten Exit Stone & Root Colonnade (x: 1710..2340)
-    g.lineStyle(8, 0x261d17, 0.85);
-    g.lineBetween(1760, 760, 1810, 560);
-    g.lineBetween(2005, 760, 1955, 620);
-    g.lineStyle(2, 0x34d399, 0.38);
+    // LANDMARK 7 — Forgotten Exit Archway & Overgrowth Loop Archway (East Wing, x: 2050..2340)
+    g.fillStyle(0x1b282b, 0.92);
+    g.fillRoundedRect(2090, 608, 108, 152, { tl: 54, tr: 54, bl: 0, br: 0 });
+    g.fillStyle(0x0a1316, 0.95);
+    g.fillRoundedRect(2106, 622, 76, 138, { tl: 38, tr: 38, bl: 0, br: 0 });
+    g.lineStyle(1.8, 0x3b5954, 0.48);
     g.strokeRoundedRect(2180, 345, 100, 150, { tl: 44, tr: 44, bl: 0, br: 0 });
   }
 
-  private createRootboundTerrain(blocks: StoneBlockSpec[]): void {
+  /**
+   * Ensures every elevated platform in The Rootbound Sanctuary has an unmistakable
+   * physical support (thick root trunks, stone corbels, or ceiling-bound root arches)
+   * so nothing ever looks like a floating rectangular brick.
+   */
+  private createPlatformStructuralSupports(): void {
+    const sup = this.trackObj(this.scene.add.graphics().setDepth(1));
+
+    // Support for Stepping Root (130..245, y: 650) -> stout curving root sweeping from west trunk (x:52) to ground (y:760)
+    sup.lineStyle(18, 0x261a14, 0.96);
+    sup.beginPath();
+    sup.moveTo(50, 610);
+    sup.lineTo(132, 662);
+    sup.lineTo(240, 662);
+    sup.lineTo(295, 762);
+    sup.strokePath();
+
+    // Load-bearing ancient root pillars & stone corbels anchoring Old Dormitory loft (185..625, y: 540)
+    for (const pillarX of [196, 606]) {
+      sup.fillStyle(0x211916, 0.96);
+      sup.fillRect(pillarX - 14, 566, 28, 194);
+      sup.lineStyle(4, 0x36271e, 0.8);
+      sup.lineBetween(pillarX - 8, 566, pillarX - 12, 760);
+      sup.lineBetween(pillarX + 8, 566, pillarX + 12, 760);
+    }
+
+    // Root arch column supporting Upper Canopy landing (697..922, y: 540)
+    sup.fillStyle(0x231a15, 0.95);
+    sup.fillRect(706, 568, 26, 192);
+    sup.fillTriangle(728, 568, 795, 568, 728, 635);
+
+    // Sweeping canopy root trunks bracing high curved bridges (1015, y:482 & 1295, y:438) down to tree pillars & ceiling
+    sup.lineStyle(14, 0x281c15, 0.96);
+    sup.beginPath();
+    sup.moveTo(912, 554);
+    sup.lineTo(1030, 496);
+    sup.moveTo(1190, 496);
+    sup.lineTo(1312, 452);
+    sup.lineTo(1505, 452);
+    sup.lineTo(1642, 535);
+    sup.strokePath();
+    // Overhead canopy hanger roots anchoring high bridges directly into upper tree vault (y=120..440)
+    sup.lineStyle(8, 0x221813, 0.9);
+    sup.lineBetween(1085, 110, 1085, 484);
+    sup.lineBetween(1410, 95, 1410, 440);
+
+    // East Balcony stone corbels & root buttresses (1920, y: 620 & 2040, y: 495)
+    sup.lineStyle(16, 0x261a14, 0.96);
+    sup.beginPath();
+    sup.moveTo(1926, 760);
+    sup.lineTo(1940, 642);
+    sup.lineTo(2052, 518);
+    sup.lineTo(2348, 518);
+    sup.strokePath();
+    sup.fillStyle(0x233037, 0.92);
+    sup.fillTriangle(2042, 526, 2118, 526, 2042, 588);
+    sup.fillTriangle(2348, 526, 2270, 526, 2348, 588);
+  }
+
+  /**
+   * Renders solid walkable terrain and cavern walls WITHOUT glowing rectangular box outlines.
+   * Aligns strictly to the top surface and side bounds of each physics collider.
+   */
+  private createNaturalForegroundTerrain(blocks: StoneBlockSpec[]): void {
     const g = this.trackObj(this.scene.add.graphics().setDepth(2));
 
     for (const b of blocks) {
-      const isThinPlatform = b.height <= 40;
+      const isCrawlLog = b.left === 330 && b.top === 420 && b.height === 84;
+      const isThinLedge = b.height <= 40;
       const isDeepFloor = b.height >= 160 && b.width >= 200;
 
-      if (isThinPlatform) {
-        // Organic curved root bridge / carved ancient stone branch matching top collider edge!
-        g.fillStyle(0x281c15, 0.98);
-        g.fillRoundedRect(b.left, b.top, b.width, b.height, { tl: 6, tr: 6, bl: 12, br: 12 });
-        // Twisting lower root under-knot contours
-        g.fillStyle(0x1b130f, 0.95);
-        g.fillEllipse(b.left + b.width * 0.28, b.top + b.height, b.width * 0.34, 14);
-        g.fillEllipse(b.left + b.width * 0.72, b.top + b.height - 1, b.width * 0.3, 12);
-        // Wood grain & root bark lines
-        g.lineStyle(1.5, 0x4f3928, 0.78);
-        g.strokeRoundedRect(b.left, b.top, b.width, b.height, { tl: 6, tr: 6, bl: 12, br: 12 });
-        g.lineStyle(1, 0x6b4e37, 0.45);
-        g.lineBetween(b.left + 10, b.top + 8, b.left + b.width - 14, b.top + 11);
-      } else {
-        // Massive rootbound earth & ancient stone foundation
-        g.fillStyle(0x141d1c, 1);
-        g.fillRect(b.left, b.top, b.width, b.height);
-        g.lineStyle(2, 0x33473e, 0.82);
-        g.strokeRect(b.left, b.top, b.width, b.height);
+      if (isCrawlLog) {
+        // Hollow fallen Sanctuary log lintel above the 36px crawl passage (330..416, y: 420..504)
+        g.fillStyle(0x2d1f17, 1);
+        g.fillRoundedRect(b.left - 4, b.top, b.width + 8, b.height, { tl: 18, tr: 18, bl: 4, br: 4 });
+        g.lineStyle(2, 0x4c3527, 0.85);
+        g.lineBetween(b.left + 8, b.top + 18, b.left + b.width - 10, b.top + 22);
+        g.lineBetween(b.left + 12, b.top + 46, b.left + b.width - 8, b.top + 48);
+        g.fillStyle(0x29483b, 0.9);
+        g.fillEllipse(b.left + b.width * 0.5, b.top + 4, b.width * 0.82, 10);
+        continue;
+      }
 
-        // Interwoven organic root tendrils threading across large ground faces
+      if (isThinLedge) {
+        // Curved ancient tree-root & weathered stone terrace (no bright neon strokes!)
+        g.fillStyle(0x2e2119, 1);
+        g.fillRoundedRect(b.left, b.top, b.width, b.height, { tl: 5, tr: 5, bl: 12, br: 12 });
+        // Hanging organic root belly lobes underneath
+        g.fillStyle(0x1c1410, 0.96);
+        g.fillEllipse(b.left + b.width * 0.25, b.top + b.height, b.width * 0.32, 14);
+        g.fillEllipse(b.left + b.width * 0.74, b.top + b.height - 1, b.width * 0.28, 12);
+        // Subtle weathered bark striations & dark underside shadow
+        g.lineStyle(1.5, 0x4b3628, 0.72);
+        g.lineBetween(b.left + 8, b.top + 7, b.left + b.width - 12, b.top + 9);
+        g.lineStyle(1.2, 0x110c09, 0.9);
+        g.lineBetween(b.left + 4, b.top + b.height - 2, b.left + b.width - 4, b.top + b.height - 2);
+      } else {
+        // Deep cavern limestone earth & weathered tree-root strata
+        g.fillStyle(0x161f21, 1);
+        g.fillRect(b.left, b.top, b.width, b.height);
+        // Dark weathered top stone trim (subtle slate, never neon!)
+        g.fillStyle(0x233136, 0.95);
+        g.fillRect(b.left, b.top, b.width, Math.min(18, b.height));
+        g.lineStyle(1.5, 0x0b1012, 0.9);
+        g.lineBetween(b.left, b.top + Math.min(18, b.height), b.left + b.width, b.top + Math.min(18, b.height));
+
+        // Vertical stone cracks & interwoven subterranean roots on wide ground beds
         if (isDeepFloor) {
-          g.lineStyle(6, 0x261a14, 0.75);
-          for (let rx = b.left + 48; rx < b.left + b.width - 60; rx += 165) {
+          g.lineStyle(5, 0x261b15, 0.82);
+          for (let rx = b.left + 52; rx < b.left + b.width - 70; rx += 160) {
             g.beginPath();
-            g.moveTo(rx, b.top + 18);
-            g.lineTo(rx + 46, b.top + 68);
-            g.lineTo(rx + 92, b.top + 115);
+            g.moveTo(rx, b.top + 16);
+            g.lineTo(rx + 42, b.top + 66);
+            g.lineTo(rx + 96, b.top + 120);
             g.strokePath();
+          }
+          g.lineStyle(1.5, 0x0b1114, 0.75);
+          for (let cx = b.left + 95; cx < b.left + b.width - 40; cx += 110) {
+            g.lineBetween(cx, b.top + 2, cx - 6, b.top + 48);
           }
         }
       }
 
       if (b.mossyTop) {
-        // Lush emerald & teal-kissed sanctuary moss fringe along walkable tops
-        g.fillStyle(0x1f3d33, 0.88);
-        g.fillRoundedRect(b.left + 3, b.top, Math.max(8, b.width - 6), 6, 3);
-        g.fillStyle(0x34d399, 0.25);
-        g.fillRect(b.left + 8, b.top, Math.max(4, b.width - 16), 2);
+        // Lush natural moss cushions hugging walkable stone/root top cleanly
+        g.fillStyle(0x254437, 0.92);
+        g.fillRoundedRect(b.left + 2, b.top, Math.max(8, b.width - 4), 5, 2);
+        for (let mx = b.left + 16; mx < b.left + b.width - 18; mx += 44) {
+          g.fillEllipse(mx, b.top + 3, 18, 6);
+        }
       }
+    }
+  }
+
+  private createRestrainedFungiClusters(): void {
+    const g = this.trackObj(this.scene.add.graphics().setDepth(3));
+    const spots = [
+      { x: 162, y: 650, glow: 0x5eead4 },
+      { x: 315, y: 760, glow: 0xd97706 },
+      { x: 695, y: 760, glow: 0x5eead4 },
+      { x: 845, y: 760, glow: 0xfbbf24 },
+      { x: 1110, y: 482, glow: 0x5eead4 },
+      { x: 1410, y: 438, glow: 0x5eead4 },
+      { x: 1895, y: 760, glow: 0x34d399 },
+      { x: 2265, y: 495, glow: 0x5eead4 },
+    ];
+    for (const s of spots) {
+      g.fillStyle(s.glow, 0.14);
+      g.fillCircle(s.x, s.y - 8, 18);
+      g.fillStyle(0x64748b, 0.72);
+      g.fillRect(s.x - 2, s.y - 10, 3, 10);
+      g.fillRect(s.x + 6, s.y - 7, 2.5, 7);
+      g.fillStyle(s.glow, 0.78);
+      g.fillEllipse(s.x - 0.5, s.y - 11, 14, 7);
+      g.fillEllipse(s.x + 7, s.y - 7.5, 9, 5);
     }
   }
 
@@ -379,8 +653,8 @@ export class ShelterArtLayer {
     g.lineStyle(4, 0x563c29, 0.92);
     g.lineBetween(cx + 5, vine.y, cx + 3, vine.y + vine.height);
 
-    // Subtle bioluminescent vine leaves/knots along the climbable root shaft
-    g.fillStyle(0x5eead4, 0.55);
+    // Subtle moss leaves & amber sap buds along the climbable root route
+    g.fillStyle(0x34d399, 0.62);
     for (let ry = vine.y + 18; ry < vine.y + vine.height - 10; ry += 28) {
       g.fillEllipse(cx - 9, ry, 10, 5);
       g.fillEllipse(cx + 9, ry + 13, 10, 5);
@@ -389,32 +663,28 @@ export class ShelterArtLayer {
 
   private createHearthRestingBench(centerX: number, floorY: number): void {
     const g = this.trackObj(this.scene.add.graphics().setDepth(3));
-    // Root-cradled sanctuary resting seat & brazier
-    g.fillStyle(0x281b14, 1);
+    // Weathered stone legs & root-woven hearth bench
+    g.fillStyle(0x2c1e16, 1);
     g.fillRoundedRect(centerX - 48, floorY - 22, 16, 22, 4);
     g.fillRoundedRect(centerX + 32, floorY - 22, 16, 22, 4);
-    g.fillStyle(0x3e2a1e, 1);
+    g.fillStyle(0x432e21, 1);
     g.fillRoundedRect(centerX - 60, floorY - 30, 120, 12, 5);
-    g.lineStyle(1.5, 0x78583c, 0.78);
-    g.strokeRoundedRect(centerX - 60, floorY - 30, 120, 12, 5);
-    // Warm woven moss-gold resting cloth
+    // Resting woven amber-moss tapestry cushion
     g.fillStyle(0x92400e, 0.92);
     g.fillRoundedRect(centerX - 42, floorY - 34, 52, 6, 3);
   }
 
   private createAmberRootLantern(x: number, ceilingY: number): void {
     this.lanternAura = this.trackObj(
-      this.scene.add.ellipse(x, ceilingY + 215, 420, 310, 0xf59e0b, 0.14).setDepth(1)
+      this.scene.add.ellipse(x, ceilingY + 215, 440, 320, 0xf59e0b, 0.14).setDepth(1)
     );
 
     const rig = this.trackObj(this.scene.add.container(x, ceilingY).setDepth(5));
     this.lanternRig = rig;
 
     const gfx = this.scene.add.graphics();
-    // Braided hanging vine tether
     gfx.lineStyle(3, 0x4b3523, 0.95);
     gfx.lineBetween(0, 0, 0, 96);
-    // Heartwood lantern cage & cap
     gfx.fillStyle(0x291c14, 1);
     gfx.fillTriangle(-17, 108, 0, 92, 17, 108);
     gfx.fillRect(-13, 136, 26, 6);
@@ -430,29 +700,27 @@ export class ShelterArtLayer {
   private createRootWorkshopProps(benchX: number, floorY: number): void {
     const g = this.trackObj(this.scene.add.graphics().setDepth(3));
 
-    // Curved Root Workshop workbench table (x ~ 1150..1235)
+    // Curved Root Workshop workbench table (x ~ 1150..1240)
     g.fillStyle(0x2b1d15, 1);
     g.fillRect(benchX - 36, floorY - 38, 12, 38);
     g.fillRect(benchX + 24, floorY - 38, 12, 38);
     g.fillStyle(0x452f21, 1);
     g.fillRoundedRect(benchX - 46, floorY - 46, 92, 12, 4);
-    g.lineStyle(1.5, 0x7c5a3c, 0.8);
-    g.strokeRoundedRect(benchX - 46, floorY - 46, 92, 12, 4);
 
-    // Amber sap vessels & carved tools resting on workbench
-    g.fillStyle(0x164e63, 0.9);
+    // Amber sap vessels & tools resting on workbench
+    g.fillStyle(0x164e63, 0.85);
     g.fillRoundedRect(benchX - 28, floorY - 62, 14, 16, 4);
     g.fillStyle(0x78350f, 0.9);
     g.fillRoundedRect(benchX + 10, floorY - 66, 16, 20, 5);
 
-    // Root conduit running from Workshop to the East Lever at x=1480
+    // Root conduit running cleanly to the East Lever at x=1480
     g.lineStyle(4, 0x6b4528, 0.85);
     g.lineBetween(benchX + 46, floorY - 8, 1480, floorY - 8);
-    g.lineStyle(1.5, 0xf59e0b, 0.42);
+    g.lineStyle(1.5, 0xd97706, 0.35);
     g.lineBetween(benchX + 46, floorY - 10, 1480, floorY - 10);
 
     const jarGlow1 = this.trackObj(
-      this.scene.add.circle(benchX - 21, floorY - 56, 4, 0x5eead4, 0.8).setDepth(4)
+      this.scene.add.circle(benchX - 21, floorY - 56, 4, 0x5eead4, 0.72).setDepth(4)
     );
     const jarGlow2 = this.trackObj(
       this.scene.add.circle(benchX + 18, floorY - 58, 4.5, 0xfbbf24, 0.85).setDepth(4)
@@ -469,8 +737,7 @@ export class ShelterArtLayer {
     this.caretakerRig = rig;
 
     const gfx = this.scene.add.graphics();
-    // Moss-cloaked Rootbound Caretaker silhouette
-    gfx.fillStyle(0x162624, 0.98);
+    gfx.fillStyle(0x192826, 0.98);
     gfx.fillPoints(
       [
         new Phaser.Geom.Point(-22, 0),
@@ -481,7 +748,7 @@ export class ShelterArtLayer {
       ],
       true
     );
-    gfx.lineStyle(1.8, 0x4b6357, 0.85);
+    gfx.lineStyle(1.8, 0x4b6357, 0.75);
     gfx.strokePoints(
       [
         new Phaser.Geom.Point(-22, 0),
@@ -504,28 +771,28 @@ export class ShelterArtLayer {
     rig.add([gfx, eyeGlow, staffGlow]);
   }
 
-  private createWarmSanctuaryMotes(worldWidth: number): void {
-    for (let i = 0; i < 24; i += 1) {
-      const mx = Phaser.Math.Between(120, worldWidth - 140);
-      const my = Phaser.Math.Between(280, 750);
-      const isTeal = i % 3 === 0;
+  private createWarmSanctuaryEmbers(worldWidth: number): void {
+    for (let i = 0; i < 20; i += 1) {
+      const mx = Phaser.Math.Between(140, worldWidth - 160);
+      const my = Phaser.Math.Between(260, 750);
+      const isAmber = i % 3 !== 0;
       const shape = this.trackObj(
         this.scene.add
           .circle(
             mx,
             my,
-            Phaser.Math.FloatBetween(1.4, 2.8),
-            isTeal ? 0x5eead4 : 0xfbbf24,
-            0.3
+            Phaser.Math.FloatBetween(1.4, 2.5),
+            isAmber ? 0xfbbf24 : 0x5eead4,
+            0.28
           )
           .setDepth(6)
       );
       this.warmMotes.push({
         shape,
-        vx: Phaser.Math.FloatBetween(-6, 6),
-        vy: Phaser.Math.FloatBetween(-13, -5),
+        vx: Phaser.Math.FloatBetween(-5, 5),
+        vy: Phaser.Math.FloatBetween(-12, -4),
         phase: Phaser.Math.FloatBetween(0, Math.PI * 2),
-        baseAlpha: Phaser.Math.FloatBetween(0.2, 0.45),
+        baseAlpha: Phaser.Math.FloatBetween(0.18, 0.4),
       });
     }
   }

@@ -395,18 +395,26 @@ export class CoopObjectsView {
       const isBack = dir === "west" || t.id === "back_portal";
       const isVertical = dir === "shaft_up" || dir === "drop_down" || dir === "north" || dir === "south";
       const isSecret = dir === "secret" || t.id.includes("secret");
+      const isShelter = Boolean(blueprint.isShelter);
       const borderColor = isSecret
         ? 0x38bdf8
         : isVertical
-          ? 0x67e8f9
+          ? isShelter ? 0x5eead4 : 0x67e8f9
           : isBack
             ? 0x64748b
-            : 0x2dd4bf;
+            : isShelter ? 0xd97706 : 0x2dd4bf;
 
       const arch = this.track(
         scene.add
-          .rectangle(t.x, t.y + t.height / 2, t.width, t.height, 0x0b262e, 0.42)
-          .setStrokeStyle(2, borderColor, 0.58)
+          .rectangle(
+            t.x,
+            t.y + t.height / 2,
+            t.width,
+            t.height,
+            isShelter ? 0x0b1518 : 0x0b262e,
+            isShelter ? 0.22 : 0.42
+          )
+          .setStrokeStyle(isShelter ? 1.2 : 2, borderColor, isShelter ? 0.28 : 0.58)
           .setDepth(4)
       );
 
@@ -622,25 +630,26 @@ export class CoopObjectsView {
       const unlocked =
         (!tr.requiresDoor || snapshot.doorOpen) &&
         (!tr.requiredFlag || hasWorldFlag(snapshot, tr.requiredFlag));
+      const isShelter = Boolean(this.blueprint.isShelter);
       const strokeColor =
         tr.direction === "secret"
           ? 0x38bdf8
           : tr.direction === "shaft_up" || tr.direction === "drop_down"
-            ? 0x67e8f9
-            : 0x5eead4;
+            ? 0x5eead4
+            : isShelter ? 0xf59e0b : 0x5eead4;
 
       if (tr.id === "exit_portal") {
-        tr.lanternLeft.setFillStyle(atGateCount >= 1 ? 0x67e8f9 : 0x1e3a46, 1);
-        tr.lanternRight.setFillStyle(atGateCount >= 2 ? 0x5eead4 : 0x1e3a46, 1);
+        tr.lanternLeft.setFillStyle(atGateCount >= 1 ? (isShelter ? 0xfbbf24 : 0x67e8f9) : 0x1e3a46, 1);
+        tr.lanternRight.setFillStyle(atGateCount >= 2 ? (isShelter ? 0xfde68a : 0x5eead4) : 0x1e3a46, 1);
       } else {
         tr.lanternLeft.setFillStyle(unlocked ? strokeColor : 0x1e3a46, 0.85);
-        tr.lanternRight.setFillStyle(atGateCount >= 1 && unlocked ? 0x67e8f9 : 0x1e3a46, 0.85);
+        tr.lanternRight.setFillStyle(atGateCount >= 1 && unlocked ? strokeColor : 0x1e3a46, 0.85);
       }
 
       tr.arch.setStrokeStyle(
-        unlocked ? 2.5 : 1.5,
+        isShelter ? 1.2 : unlocked ? 2.5 : 1.5,
         unlocked ? strokeColor : 0x334155,
-        unlocked ? 0.88 : 0.45
+        isShelter ? (unlocked ? 0.34 : 0.18) : unlocked ? 0.88 : 0.45
       );
     }
   }

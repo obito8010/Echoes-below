@@ -1,7 +1,9 @@
 import Phaser from "phaser";
 import type { AttackAnimState } from "../animation/AnimationStateMachine";
+import type { CharacterAnimState } from "../animation/AnimationTypes";
 import { CharacterAnimator } from "../animation/CharacterAnimator";
 import { resolveCharacterManifest } from "../animation/CharacterAssetManifests";
+import { HeadPatCoordinator } from "../animation/HeadPatCoordinator";
 import { AmbientSoundEvents } from "../audio/AmbientSoundEvents";
 import { GameSoundEffects, type SurfaceKind } from "../audio/GameSoundEffects";
 import { RoomAudioManager } from "../audio/RoomAudioManager";
@@ -141,17 +143,18 @@ export class GameScene extends Phaser.Scene {
     spawnA: { x: number; y: number };
     spawnB: { x: number; y: number };
   } | null = null;
-  private localIdleTogetherMs = 0;
-  private headPatCooldownMs = 4500;
+  private readonly headPatCoordinator = new HeadPatCoordinator();
   private pendingHeadPatBySlot: Record<1 | 2, "pat" | "react" | null> = {
     1: null,
     2: null,
   };
+  private onlineHeadPatNoticeCooldownMs = 0;
 
   // HUD & overlays
   private hudRoot: HTMLDivElement | null = null;
   private hudHeaderTitleEl: HTMLSpanElement | null = null;
   private hudAnimStateEl: HTMLSpanElement | null = null;
+  private hudHeadPatDiagEl: HTMLSpanElement | null = null;
   private hudListenerEl: HTMLSpanElement | null = null;
   private hudPartnerBadgeEl: HTMLSpanElement | null = null;
   private hudHeartsEl: HTMLDivElement | null = null;
@@ -208,9 +211,9 @@ export class GameScene extends Phaser.Scene {
     this.localTrainingHits = 0;
     this.localLastTrainingHitTime = 0;
     this.localLastCheckpointPos = null;
-    this.localIdleTogetherMs = 0;
-    this.headPatCooldownMs = 4500;
+    this.headPatCoordinator.reset();
     this.pendingHeadPatBySlot = { 1: null, 2: null };
+    this.onlineHeadPatNoticeCooldownMs = 0;
     SoundEngine.installGestureUnlock();
 
     this.keyboardInput = new KeyboardInput(this);
@@ -283,8 +286,11 @@ export class GameScene extends Phaser.Scene {
     if (this.localHurtCooldownMs > 0) {
       this.localHurtCooldownMs = Math.max(0, this.localHurtCooldownMs - delta);
     }
-    if (this.headPatCooldownMs > 0) {
-      this.headPatCooldownMs = Math.max(0, this.headPatCooldownMs - delta);
+    if (this.onlineHeadPatNoticeCooldownMs > 0) {
+      this.onlineHeadPatNoticeCooldownMs = Math.max(
+        0,
+        this.onlineHeadPatNoticeCooldownMs - delta
+      );
     }
     for (const s of [1, 2] as const) {
       if (this.localAttackCooldownBySlot[s] > 0) {
@@ -403,6 +409,27 @@ export class GameScene extends Phaser.Scene {
         },
         onSoundWave: (wave) => {
           spawnSoundWaveVisual(this, wave);
+        },
+        onCoopHeadPat: (ev) => {
+          if (this.localActor && this.localActor.slot) {
+            if (ev.ashSessionId === this.teamSession?.mySessionId) {
+              this.pendingHeadPatBySlot[this.localActor.slot] = "pat";
+              this.localActor.lastFacing = ev.ashFacing;
+            } else if (ev.frostSessionId === this.teamSession?.mySessionId) {
+              this.pendingHeadPatBySlot[this.localActor.slot] = "react";
+              this.localActor.lastFacing = ev.frostFacing;
+            }
+          }
+          if (this.remotePartner) {
+            const partnerSlot = this.remotePartner.slot;
+            if (partnerSlot && ev.ashSessionId !== this.teamSession?.mySessionId) {
+              this.pendingHeadPatBySlot[partnerSlot] = "pat";
+            } else if (partnerSlot) {
+              this.pendingHeadPatBySlot[partnerSlot] = "react";
+            }
+          }
+          spawnHeadPatSparkle(this, ev.frostX, ev.frostY, ev.ashFacing);
+          this.updateHeadPatDiag("triggered (online sync)");
         },
         onEchoClawSwing: (swing) => {
           const isMe = swing.bySessionId === this.teamSession?.mySessionId;
@@ -799,36 +826,57 @@ export class GameScene extends Phaser.Scene {
           : -1
         : 0;
 
-    if (
-      this.remotePartner &&
-      this.remotePartner.target?.connected &&
-      this.remotePartner.target.isGrounded &&
-      motion.isGrounded &&
-      Math.abs(motion.velocityX) < 10 &&
-      Math.abs(this.remotePartner.target.vx) < 10 &&
-      !this.localActor.isClimbing &&
-      envMode !== "swimming" &&
-      envMode !== "crawling" &&
-      Math.abs(this.remotePartner.sprite.x - sprite.x) >= 22 &&
-      Math.abs(this.remotePartner.sprite.x - sprite.x) <= 72 &&
-      Math.abs(this.remotePartner.sprite.y - sprite.y) <= 28 &&
-      !this.latestWorldSnapshot?.listener &&
-      !mapOpen
-    ) {
-      this.localIdleTogetherMs += delta;
-      if (this.localIdleTogetherMs >= 2600 && this.headPatCooldownMs <= 0) {
-        this.headPatCooldownMs = 18000;
-        this.localIdleTogetherMs = 0;
-        if (this.localActor.id === "character_a") {
-          this.pendingHeadPatBySlot[this.localActor.slot] = "pat";
-          spawnHeadPatSparkle(this, this.remotePartner.sprite.x, this.remotePartner.sprite.y);
-        } else {
-          this.pendingHeadPatBySlot[this.localActor.slot] = "react";
-          spawnHeadPatSparkle(this, sprite.x, sprite.y);
-        }
+    // Live proximity diagnostic for online co-op (actual pat trigger comes cleanly from server coop_head_pat)
+    if (this.remotePartner && this.remotePartner.target?.connected && !mapOpen) {
+      const localBody = sprite.body as Phaser.Physics.Arcade.Body | null;
+      const localBusy =
+        this.localActor.isClimbing ||
+        envMode === "swimming" ||
+        envMode === "crawling" ||
+        Boolean(attackRequested) ||
+        this.pendingServerHurt ||
+        this.pendingServerInteract;
+      const diag = this.headPatCoordinator.update(
+        delta,
+        {
+          characterId: this.localActor.id,
+          x: sprite.x,
+          y: sprite.y,
+          vx: motion.velocityX,
+          vy: motion.velocityY,
+          grounded: Boolean(localBody && (localBody.blocked.down || localBody.touching.down)),
+          busy: localBusy,
+        },
+        {
+          characterId: this.remotePartner.id,
+          x: this.remotePartner.sprite.x,
+          y: this.remotePartner.sprite.y,
+          vx: this.remotePartner.target.vx,
+          vy: this.remotePartner.target.vy,
+          grounded: this.remotePartner.target.isGrounded,
+          busy:
+            this.remotePartner.target.isClimbing ||
+            this.remotePartner.target.isCrawling ||
+            this.remotePartner.target.isSwimming ||
+            this.remotePartner.target.animState === "hurt" ||
+            this.remotePartner.target.animState === "interaction" ||
+            this.remotePartner.target.animState.startsWith("attack_"),
+        },
+        this.latestWorldSnapshot?.listener?.state !== "chasing" &&
+          this.latestWorldSnapshot?.listener?.state !== "attacking"
+      );
+      if (diag.triggered) {
+        this.updateHeadPatDiag("triggered (awaiting sync)");
+      } else {
+        this.updateHeadPatDiag(
+          diag.reason === "dwelling"
+            ? `dwelling ${Math.round(diag.dwellProgress * 100)}%`
+            : diag.reason
+        );
       }
-    } else if (Math.abs(motion.velocityX) > 12 || !motion.isGrounded) {
-      this.localIdleTogetherMs = 0;
+    } else {
+      this.headPatCoordinator.reset();
+      this.updateHeadPatDiag("partner_missing");
     }
 
     const headPatMode = this.pendingHeadPatBySlot[this.localActor.slot];
@@ -957,6 +1005,17 @@ export class GameScene extends Phaser.Scene {
         this.showBanner(`Camera following Player ${this.localCameraFocusSlot}`);
       }
 
+      if (!mapOpen && this.localActor && this.soloSecondaryActor) {
+        this.evaluateLocalHeadPatBeforeStep(
+          delta,
+          this.localActor,
+          this.soloSecondaryActor,
+          dual.player1,
+          dual.player2,
+          activeRoom.blueprint
+        );
+      }
+
       const p1Anim = this.stepLocalControlledActor(
         this.localActor,
         mapOpen ? idleChar : dual.player1,
@@ -1016,6 +1075,30 @@ export class GameScene extends Phaser.Scene {
     const actors = [this.localActor, this.soloSecondaryActor].filter(
       (a): a is LocalCharacterActor => Boolean(a)
     );
+
+    if (!mapOpen && this.localActor && this.soloSecondaryActor) {
+      this.evaluateLocalHeadPatBeforeStep(
+        delta,
+        this.localActor,
+        this.soloSecondaryActor,
+        {
+          movement: controls.movement,
+          verticalMove: controls.verticalMove,
+          crouchHeld: controls.crouchHeld,
+          jumpOffClimbPressed: controls.jumpOffClimbPressed,
+          interactPressed: controls.interactPressed,
+          attackPressed: controls.attackPressed,
+        },
+        {
+          movement: IDLE_INPUT,
+          verticalMove: 0,
+          crouchHeld: false,
+          interactPressed: false,
+          attackPressed: false,
+        },
+        activeRoom.blueprint
+      );
+    }
 
     for (const actor of actors) {
       const isActive = actor === this.localActor;
@@ -1300,7 +1383,7 @@ export class GameScene extends Phaser.Scene {
     activeRoom: LoadedRoom,
     p1: LocalCharacterActor,
     p2: LocalCharacterActor,
-    deltaMs = 16
+    _deltaMs = 16
   ): void {
     const bp = activeRoom.blueprint;
     const s1 = p1.controller.getSprite();
@@ -1346,43 +1429,6 @@ export class GameScene extends Phaser.Scene {
           break;
         }
       }
-    }
-
-    // Safe idle proximity check -> occasional Ash-Kip head pat on Frost-Kip
-    const b1 = s1.body as Phaser.Physics.Arcade.Body | null;
-    const b2 = s2.body as Phaser.Physics.Arcade.Body | null;
-    const bothSafeIdle =
-      Boolean(b1 && (b1.blocked.down || b1.touching.down)) &&
-      Boolean(b2 && (b2.blocked.down || b2.touching.down)) &&
-      Math.abs(b1?.velocity.x ?? 0) < 10 &&
-      Math.abs(b2?.velocity.x ?? 0) < 10 &&
-      !p1.isClimbing &&
-      !p2.isClimbing &&
-      !p1.isCrawlHitboxActive &&
-      !p2.isCrawlHitboxActive &&
-      Math.abs(s1.x - s2.x) >= 22 &&
-      Math.abs(s1.x - s2.x) <= 72 &&
-      Math.abs(s1.y - s2.y) <= 28 &&
-      !this.worldMapOverlay?.isOpen();
-    if (bothSafeIdle) {
-      this.localIdleTogetherMs += deltaMs;
-      if (this.localIdleTogetherMs >= 2600 && this.headPatCooldownMs <= 0) {
-        this.headPatCooldownMs = 18000;
-        this.localIdleTogetherMs = 0;
-        const ash = p1.id === "character_a" ? p1 : p2;
-        const frost = p1.id === "character_b" ? p1 : p2;
-        this.pendingHeadPatBySlot[ash.slot] = "pat";
-        this.pendingHeadPatBySlot[frost.slot] = "react";
-        const fs = frost.controller.getSprite();
-        spawnHeadPatSparkle(this, fs.x, fs.y);
-      }
-    } else if (
-      !b1?.blocked.down ||
-      !b2?.blocked.down ||
-      Math.abs(b1?.velocity.x ?? 0) > 12 ||
-      Math.abs(b2?.velocity.x ?? 0) > 12
-    ) {
-      this.localIdleTogetherMs = 0;
     }
 
     const onPlate = (
@@ -1723,6 +1769,31 @@ export class GameScene extends Phaser.Scene {
     partner.pendingJustLanded = false;
     partner.pendingLandingSpeed = 0;
 
+    const partnerHeadPatMode = this.pendingHeadPatBySlot[partner.slot];
+    this.pendingHeadPatBySlot[partner.slot] = null;
+
+    const syncedExpressiveStates = new Set<CharacterAnimState>([
+      "attack_left",
+      "attack_right",
+      "attack_up",
+      "attack_down",
+      "head_pat",
+      "head_pat_react",
+      "idle_wave",
+      "idle_look_partner",
+      "idle_stretch",
+      "idle_yawn",
+      "idle_confused",
+      "worried_idle",
+    ]);
+    const localPos = this.localActor?.controller.getSprite();
+    const remotePartnerRelDir: -1 | 0 | 1 =
+      localPos && Math.abs(localPos.x - partner.sprite.x) < 260
+        ? localPos.x >= partner.sprite.x
+          ? 1
+          : -1
+        : 0;
+
     partner.animator.update(deltaMs, {
       motion,
       isCrawling: t.isCrawling,
@@ -1732,6 +1803,14 @@ export class GameScene extends Phaser.Scene {
       isSwimming: t.isSwimming,
       hurtRequested: t.animState === "hurt",
       interactRequested: t.animState === "interaction",
+      characterId: partner.id,
+      partnerRelDir: remotePartnerRelDir,
+      headPatRequested: partnerHeadPatMode === "pat",
+      headPatReactRequested: partnerHeadPatMode === "react",
+      remoteStateOverride:
+        !partnerHeadPatMode && syncedExpressiveStates.has(t.animState)
+          ? t.animState
+          : null,
     });
   }
 
@@ -1992,6 +2071,10 @@ export class GameScene extends Phaser.Scene {
             <span>Anim:</span>
             <span class="echoes-status-value" style="font-family:monospace;" data-hud="anim">idle</span>
           </div>
+          <div class="echoes-status-pill" title="Stage 4.1 Ash-Kip Head-Pat Diagnostic">
+            <span>Co-op:</span>
+            <span class="echoes-status-value" style="font-family:monospace;font-size:11px;" data-hud="headpat-diag">idle</span>
+          </div>
           ${partnerPill}
         </div>
 
@@ -2096,6 +2179,7 @@ export class GameScene extends Phaser.Scene {
     this.hudRoot = root;
     this.hudHeaderTitleEl = root.querySelector('[data-hud="title"]');
     this.hudAnimStateEl = root.querySelector('[data-hud="anim"]');
+    this.hudHeadPatDiagEl = root.querySelector('[data-hud="headpat-diag"]');
     this.hudListenerEl = root.querySelector('[data-hud="listener"]');
     this.hudPartnerBadgeEl = root.querySelector('[data-hud="partner"]');
     this.hudHeartsEl = root.querySelector('[data-hud="hearts"]');
@@ -2407,6 +2491,91 @@ export class GameScene extends Phaser.Scene {
 
     sync();
     this.unsubscribeAudioSettings = SettingsStore.subscribe(sync);
+  }
+
+  private updateHeadPatDiag(text: string): void {
+    if (this.hudHeadPatDiagEl) {
+      this.hudHeadPatDiagEl.textContent = text;
+    }
+  }
+
+  private evaluateLocalHeadPatBeforeStep(
+    deltaMs: number,
+    p1: LocalCharacterActor,
+    p2: LocalCharacterActor,
+    c1: SingleCharacterControls,
+    c2: SingleCharacterControls,
+    bp: RoomBlueprint
+  ): void {
+    const s1 = p1.controller.getSprite();
+    const s2 = p2.controller.getSprite();
+    const b1 = s1.body as Phaser.Physics.Arcade.Body | null;
+    const b2 = s2.body as Phaser.Physics.Arcade.Body | null;
+
+    const p1Busy =
+      p1.isClimbing ||
+      p1.isCrawlHitboxActive ||
+      this.isInsideAnyZone(s1.x, s1.y - 20, bp.waterZones) ||
+      Boolean(c1.attackPressed) ||
+      Boolean(c1.interactPressed) ||
+      c1.movement.jumpPressed ||
+      c1.crouchHeld ||
+      this.localAttackCooldownBySlot[p1.slot] > 0 ||
+      this.localHurtCooldownMs > 1000;
+    const p2Busy =
+      p2.isClimbing ||
+      p2.isCrawlHitboxActive ||
+      this.isInsideAnyZone(s2.x, s2.y - 20, bp.waterZones) ||
+      Boolean(c2.attackPressed) ||
+      Boolean(c2.interactPressed) ||
+      c2.movement.jumpPressed ||
+      c2.crouchHeld ||
+      this.localAttackCooldownBySlot[p2.slot] > 0 ||
+      this.localHurtCooldownMs > 1000;
+
+    const evalRes = this.headPatCoordinator.update(
+      deltaMs,
+      {
+        characterId: p1.id,
+        x: s1.x,
+        y: s1.y,
+        vx: b1?.velocity.x ?? 0,
+        vy: b1?.velocity.y ?? 0,
+        grounded: Boolean(b1 && (b1.blocked.down || b1.touching.down)),
+        busy: p1Busy,
+      },
+      {
+        characterId: p2.id,
+        x: s2.x,
+        y: s2.y,
+        vx: b2?.velocity.x ?? 0,
+        vy: b2?.velocity.y ?? 0,
+        grounded: Boolean(b2 && (b2.blocked.down || b2.touching.down)),
+        busy: p2Busy,
+      },
+      true
+    );
+
+    if (evalRes.triggered) {
+      const ash = p1.id === "character_a" ? p1 : p2;
+      const frost = p1.id === "character_b" ? p1 : p2;
+      this.pendingHeadPatBySlot[ash.slot] = "pat";
+      this.pendingHeadPatBySlot[frost.slot] = "react";
+      ash.lastFacing = evalRes.ashFacing;
+      frost.lastFacing = evalRes.frostFacing;
+      const fs = frost.controller.getSprite();
+      spawnHeadPatSparkle(this, fs.x, fs.y, evalRes.ashFacing);
+      console.info(
+        `[HeadPat] Ash-Kip pats Frost-Kip (ashFacing=${evalRes.ashFacing}, frostX=${Math.round(fs.x)})`
+      );
+      this.updateHeadPatDiag("triggered (pat)");
+    } else if (evalRes.reason === "dwelling") {
+      this.updateHeadPatDiag(`dwelling ${Math.round(evalRes.dwellProgress * 100)}%`);
+    } else if (evalRes.reason === "cooldown") {
+      this.updateHeadPatDiag(`ready (${Math.ceil(evalRes.cooldownRemainingMs / 1000)}s)`);
+    } else {
+      this.updateHeadPatDiag(evalRes.reason);
+    }
   }
 
   private resolveAttackDirection(

@@ -171,11 +171,21 @@ export type RoomTransitionPayload = {
   transitionSeq: number;
 };
 
+export type CoopHeadPatBroadcast = {
+  ashSessionId: string;
+  frostSessionId: string;
+  ashFacing: -1 | 1;
+  frostFacing: -1 | 1;
+  frostX: number;
+  frostY: number;
+};
+
 export type GameplaySyncCallbacks = {
   onSnapshot: (snapshot: WorldSnapshot) => void;
   onHurt: (payload: { source: string; respawn?: { x: number; y: number } }) => void;
   onInteractionEffect: (effect: string) => void;
   onEchoClawSwing?: (swing: EchoClawSwingBroadcast) => void;
+  onCoopHeadPat?: (event: CoopHeadPatBroadcast) => void;
   onSoundWave: (wave: SoundWaveBroadcast) => void;
   onPebbleThrown: (pebble: PebbleThrowBroadcast) => void;
   onCheckpointActivated: (checkpointId: string) => void;
@@ -245,6 +255,15 @@ export class GameplaySync {
         "echo_claw_swing",
         (swing: EchoClawSwingBroadcast) => {
           this.callbacks.onEchoClawSwing?.(swing);
+        }
+      )
+    );
+
+    this.unsubscribers.push(
+      this.room.onMessage(
+        "coop_head_pat",
+        (event: CoopHeadPatBroadcast) => {
+          this.callbacks.onCoopHeadPat?.(event);
         }
       )
     );

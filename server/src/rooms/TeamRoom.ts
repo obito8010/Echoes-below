@@ -223,6 +223,10 @@ export class TeamRoom extends Room {
         });
       }
 
+      if (stepResult.headPatEvent) {
+        this.broadcast("coop_head_pat", stepResult.headPatEvent);
+      }
+
       if (stepResult.transitionedTo) {
         this.broadcast("room_transition", stepResult.transitionedTo);
       }

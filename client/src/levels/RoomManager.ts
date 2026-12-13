@@ -127,7 +127,7 @@ export class RoomManager {
     atmosphere.build(blueprint, {
       includeParallaxBackdrop: !isAwakening && !isShelter,
       includeFog: !isAwakening,
-      includeDustMotes: !isAwakening && !isShelter,
+      includeDustMotes: !isAwakening,
       includeWaterEffects: !isAwakening,
       includeMushroomsAndPlants: !isAwakening && !isShelter,
       includeDistantCreatures: true,

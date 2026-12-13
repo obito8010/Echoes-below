@@ -100,31 +100,39 @@ export function spawnEchoClawSlashFX(
 }
 
 /**
- * Spawns a subtle warm sparkle / affectionate rune over Frost-Kip during head-pat interactions.
+ * Spawns a gentle warm pat halo + rising affectionate sparkles over Frost-Kip during head-pat interactions.
  */
 export function spawnHeadPatSparkle(
   scene: Phaser.Scene,
   targetX: number,
-  targetY: number
+  targetY: number,
+  ashSide?: -1 | 1
 ): void {
   const glow = scene.add
-    .circle(targetX, targetY - 62, 7, 0xfde68a, 0.75)
+    .circle(targetX, targetY - 58, 9, 0xfde68a, 0.78)
     .setDepth(15);
   const ring = scene.add
-    .circle(targetX, targetY - 62, 11, 0xfbbf24, 0)
-    .setStrokeStyle(1.6, 0xfef3c7, 0.85)
+    .circle(targetX, targetY - 58, 13, 0xfbbf24, 0)
+    .setStrokeStyle(1.8, 0xfef3c7, 0.9)
     .setDepth(15);
+  const patArc = scene.add.graphics().setPosition(targetX, targetY - 52).setDepth(15);
+  const startAngle = ashSide && ashSide > 0 ? -Math.PI * 0.85 : -Math.PI * 0.55;
+  patArc.lineStyle(3, 0xfbbf24, 0.85);
+  patArc.beginPath();
+  patArc.arc(0, 0, 16, startAngle, startAngle + 0.95, false);
+  patArc.strokePath();
 
   scene.tweens.add({
-    targets: [glow, ring],
-    y: "-=18",
+    targets: [glow, ring, patArc],
+    y: "-=20",
     alpha: 0,
-    scale: 1.45,
-    duration: 850,
+    scale: 1.4,
+    duration: 1050,
     ease: "Sine.easeOut",
     onComplete: () => {
       glow.destroy();
       ring.destroy();
+      patArc.destroy();
     },
   });
 }

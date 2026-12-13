@@ -40,6 +40,8 @@ export type SyncedAnimState =
   | "idle_stretch"
   | "idle_yawn"
   | "idle_confused"
+  | "idle_wave"
+  | "idle_look_partner"
   | "head_pat"
   | "head_pat_react"
   | "worried_idle";
@@ -213,6 +215,8 @@ const VALID_ANIM_STATES = new Set<string>([
   "idle_stretch",
   "idle_yawn",
   "idle_confused",
+  "idle_wave",
+  "idle_look_partner",
   "head_pat",
   "head_pat_react",
   "worried_idle",
@@ -267,6 +271,8 @@ export class CoopSimulation {
   private attackSwingSeq = 0;
   private readonly hitSwingsByTarget = new Map<string, number>();
   private pendingTeamRestoreNotice: string | null = null;
+  private headPatDwellMs = 0;
+  private headPatCooldownMs = 0;
 
   // Persistent interconnected world-state across all visited regions
   private readonly discoveredRegions = new Set<string>();
@@ -753,6 +759,14 @@ export class CoopSimulation {
     soundWaves: SoundWaveBroadcast[];
     activatedCheckpoint: string | null;
     discoveredSecret: string | null;
+    headPatEvent: {
+      ashSessionId: string;
+      frostSessionId: string;
+      ashFacing: -1 | 1;
+      frostFacing: -1 | 1;
+      frostX: number;
+      frostY: number;
+    } | null;
     transitionedTo: {
       roomId: string;
       roomTitle: string;
@@ -975,6 +989,9 @@ export class CoopSimulation {
     const soundWaves = this.pendingSoundWaves;
     this.pendingSoundWaves = [];
 
+    // Authoritative co-op Ash-Kip head-pat coordination when both players are safely idle & nearby
+    const headPatEvent = this.evaluateCoopHeadPat(deltaMs);
+
     const snapshot = this.buildSnapshot();
     for (const p of this.players) {
       p.justJumped = false;
@@ -987,7 +1004,76 @@ export class CoopSimulation {
       soundWaves,
       activatedCheckpoint,
       discoveredSecret,
+      headPatEvent,
       transitionedTo,
+    };
+  }
+
+  private evaluateCoopHeadPat(deltaMs: number): {
+    ashSessionId: string;
+    frostSessionId: string;
+    ashFacing: -1 | 1;
+    frostFacing: -1 | 1;
+    frostX: number;
+    frostY: number;
+  } | null {
+    const dt = Math.min(deltaMs, 100);
+    if (this.headPatCooldownMs > 0) {
+      this.headPatCooldownMs = Math.max(0, this.headPatCooldownMs - dt);
+    }
+
+    const pA = this.players.find((p) => p.characterId === "character_a" && p.connected);
+    const pB = this.players.find((p) => p.characterId === "character_b" && p.connected);
+    if (!pA || !pB || !pA.sessionId || !pB.sessionId) {
+      this.headPatDwellMs = 0;
+      return null;
+    }
+
+    const listenerState = this.listener?.getSnapshot().state;
+    const worldSafe = listenerState !== "chasing" && listenerState !== "attacking";
+    const isBusy = (p: SyncedPlayerState) =>
+      p.isClimbing ||
+      p.isCrawling ||
+      p.isSwimming ||
+      p.animState === "hurt" ||
+      p.animState === "interaction" ||
+      p.animState.startsWith("attack_");
+    const isStill = (p: SyncedPlayerState) =>
+      p.isGrounded && Math.abs(p.vx) < 12 && Math.abs(p.vy) < 20;
+
+    if (
+      !worldSafe ||
+      !isStill(pA) ||
+      !isStill(pB) ||
+      isBusy(pA) ||
+      isBusy(pB) ||
+      Math.abs(pA.x - pB.x) > 88 ||
+      Math.abs(pA.y - pB.y) > 30
+    ) {
+      this.headPatDwellMs = 0;
+      return null;
+    }
+
+    if (this.headPatCooldownMs > 0) {
+      return null;
+    }
+
+    this.headPatDwellMs += dt;
+    if (this.headPatDwellMs < 1800) {
+      return null;
+    }
+
+    this.headPatDwellMs = 0;
+    this.headPatCooldownMs = 12000;
+    const ashFacing: -1 | 1 = pB.x >= pA.x ? 1 : -1;
+    const frostFacing: -1 | 1 = pA.x >= pB.x ? 1 : -1;
+    return {
+      ashSessionId: pA.sessionId,
+      frostSessionId: pB.sessionId,
+      ashFacing,
+      frostFacing,
+      frostX: pB.x,
+      frostY: pB.y,
     };
   }
 

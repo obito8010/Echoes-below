@@ -15,11 +15,13 @@ export type AnimationContextInput = {
   isSwimming: boolean;
   hurtRequested: boolean;
   interactRequested: boolean;
+  characterId?: "character_a" | "character_b";
   attackRequested?: AttackAnimState | null;
   lowHealth?: boolean;
   partnerRelDir?: -1 | 0 | 1;
   headPatRequested?: boolean;
   headPatReactRequested?: boolean;
+  remoteStateOverride?: CharacterAnimState | null;
 };
 
 export type SoundReactionEvent = {
@@ -142,6 +144,22 @@ export class AnimationStateMachine {
       this.clearIdleVariant();
       this.transitionTo("hurt", 380);
       this.stillDurationMs = 0;
+    } else if (input.remoteStateOverride) {
+      this.clearIdleVariant();
+      this.setState(input.remoteStateOverride);
+      const forcedFacing: -1 | 1 =
+        input.remoteStateOverride === "attack_left"
+          ? -1
+          : input.remoteStateOverride === "attack_right"
+          ? 1
+          : (input.remoteStateOverride === "head_pat" ||
+              input.remoteStateOverride === "head_pat_react" ||
+              input.remoteStateOverride === "idle_wave" ||
+              input.remoteStateOverride === "idle_look_partner") &&
+            input.partnerRelDir
+          ? input.partnerRelDir
+          : motion.facing;
+      return this.buildSnapshot(previousState, forcedFacing, soundImpulse);
     } else if (
       input.attackRequested &&
       !input.isClimbing &&
@@ -315,46 +333,55 @@ export class AnimationStateMachine {
       return this.buildSnapshot(previousState, reactFacing, soundImpulse);
     }
 
-    // Still on ground: progress idle -> breathing -> sleeping, with personality idle accents
+    // Still on ground: remain awake & expressive with breathing + randomized personality idle variants
     this.stillDurationMs += dtMs;
     this.updateIdleMicroActions(dtMs);
 
     if (this.activeIdleVariant && this.idleVariantRemainingMs > 0) {
       this.idleVariantRemainingMs = Math.max(0, this.idleVariantRemainingMs - dtMs);
       this.setState(this.activeIdleVariant);
+      const keepPartnerFacing =
+        this.currentState === "head_pat" ||
+        this.currentState === "head_pat_react" ||
+        this.currentState === "idle_look_partner" ||
+        this.currentState === "idle_wave";
+      const facing =
+        keepPartnerFacing && input.partnerRelDir
+          ? input.partnerRelDir
+          : motion.facing;
       if (this.idleVariantRemainingMs === 0) {
         this.activeIdleVariant = null;
       }
-      const facing =
-        this.currentState === "head_pat" || this.currentState === "head_pat_react"
-          ? input.partnerRelDir
-            ? input.partnerRelDir
-            : motion.facing
-          : motion.facing;
       return this.buildSnapshot(previousState, facing, soundImpulse);
     }
 
-    if (this.stillDurationMs >= this.config.idleToSleepMs) {
-      this.clearIdleVariant();
-      this.setState("sleeping");
-    } else if (this.stillDurationMs >= this.config.idleToBreathingMs) {
+    if (this.stillDurationMs >= this.config.idleToBreathingMs) {
       this.idleVariantCooldownMs = Math.max(0, this.idleVariantCooldownMs - dtMs);
       if (
-        this.stillDurationMs >= 2600 &&
-        this.stillDurationMs < this.config.idleToSleepMs - 1400 &&
+        this.stillDurationMs >= 2400 &&
         this.idleVariantCooldownMs <= 0
       ) {
-        const picked = this.pickIdlePersonalityVariant(Boolean(input.lowHealth));
+        const picked = this.pickIdlePersonalityVariant(
+          Boolean(input.lowHealth),
+          input.characterId
+        );
         if (picked) {
           this.activeIdleVariant = picked;
           this.lastIdleVariant = picked;
-          this.idleVariantRemainingMs = 1150;
-          this.idleVariantCooldownMs = 5400;
+          this.idleVariantRemainingMs = 1250;
+          this.idleVariantCooldownMs = 4200;
           if (picked === "worried_idle") {
             this.worriedCooldownMs = 13500;
           }
           this.setState(picked);
-          return this.buildSnapshot(previousState, motion.facing, soundImpulse);
+          const pickFacing =
+            (picked === "idle_look_partner" || picked === "idle_wave") &&
+            input.partnerRelDir
+              ? input.partnerRelDir
+              : picked === "idle_look_partner"
+              ? ((motion.facing === 1 ? -1 : 1) as -1 | 1)
+              : motion.facing;
+          return this.buildSnapshot(previousState, pickFacing, soundImpulse);
         }
       }
       this.setState("breathing");
@@ -375,11 +402,25 @@ export class AnimationStateMachine {
     this.idleVariantRemainingMs = 0;
   }
 
-  private pickIdlePersonalityVariant(lowHealth: boolean): CharacterAnimState | null {
+  private pickIdlePersonalityVariant(
+    lowHealth: boolean,
+    characterId?: "character_a" | "character_b"
+  ): CharacterAnimState | null {
     if (lowHealth && this.worriedCooldownMs <= 0) {
       return "worried_idle";
     }
-    const pool: CharacterAnimState[] = ["idle_stretch", "idle_yawn", "idle_confused"];
+    // Ash-Kip: stretch, yawn, look toward Frost-Kip, wave toward Frost-Kip
+    // Frost-Kip: stretch, yawn, look toward Ash-Kip, confused, wave toward Ash-Kip
+    const pool: CharacterAnimState[] =
+      characterId === "character_a"
+        ? ["idle_stretch", "idle_yawn", "idle_look_partner", "idle_wave"]
+        : [
+            "idle_stretch",
+            "idle_yawn",
+            "idle_confused",
+            "idle_look_partner",
+            "idle_wave",
+          ];
     const filtered = pool.filter((v) => v !== this.lastIdleVariant);
     const choices = filtered.length > 0 ? filtered : pool;
     const idx = Math.floor(Math.random() * choices.length);

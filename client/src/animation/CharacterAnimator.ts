@@ -80,7 +80,10 @@ export class CharacterAnimator {
   }
 
   update(deltaMs: number, input: AnimationContextInput): CharacterAnimState {
-    const snapshot = this.stateMachine.update(deltaMs, input);
+    const snapshot = this.stateMachine.update(deltaMs, {
+      ...input,
+      characterId: input.characterId ?? this.manifest.characterId,
+    });
     const { state } = snapshot;
 
     if (snapshot.justChanged || this.currentAnim !== state) {
