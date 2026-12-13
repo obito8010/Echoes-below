@@ -64,6 +64,15 @@ export type LevelSecretSpec = {
   height: number;
 };
 
+export type TransitionDirection =
+  | "east"
+  | "west"
+  | "north"
+  | "south"
+  | "shaft_up"
+  | "drop_down"
+  | "secret";
+
 export type LevelTransitionSpec = {
   id: string;
   x: number;
@@ -71,8 +80,29 @@ export type LevelTransitionSpec = {
   width: number;
   height: number;
   requiresDoor: boolean;
+  requiredFlag?: string;
+  direction?: TransitionDirection;
+  oneWay?: boolean;
   targetRoomId: string;
   targetSpawnKey: string;
+};
+
+export type LevelLeverSpec = {
+  id: string;
+  x: number;
+  y: number;
+  flagId: string;
+};
+
+export type LevelShortcutWallSpec = {
+  id: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  flagId: string;
+  kind: "breakable" | "gate" | "root_barrier";
+  openFromSide?: "any" | "left" | "right" | "above" | "below";
 };
 
 export type LevelEnemySpawnSpec = {
@@ -96,24 +126,25 @@ export type LevelNpcSpec = {
 
 export type RoomBlueprint = {
   roomId: string;
+  regionId?: string;
   order: number;
   title: string;
   tiledMapUrl?: string;
   worldWidth: number;
   worldHeight: number;
   pitThresholdY: number;
+  isShelter?: boolean;
   spawns: Record<string, RoomSpawnPair>;
   colliders: ColliderBlockSpec[];
   climbZones: RectBounds[];
   waterZones: RectBounds[];
   metalZones: RectBounds[];
   hideZones: RectBounds[];
-  plates: [
-    { id: "plate_a"; x: number; y: number; width: number; height: number },
-    { id: "plate_b"; x: number; y: number; width: number; height: number }
-  ];
-  door: RectBounds;
-  crystal: Point2D;
+  plates: Array<{ id: "plate_a" | "plate_b"; x: number; y: number; width: number; height: number }>;
+  door: RectBounds | null;
+  crystal: Point2D | null;
+  levers?: LevelLeverSpec[];
+  shortcutWalls?: LevelShortcutWallSpec[];
   enemies: LevelEnemySpawnSpec[];
   listener: LevelListenerSpawnSpec | null;
   npc?: LevelNpcSpec | null;

@@ -86,6 +86,15 @@ export class RoomManager {
         blueprint.waterZones[0],
         blueprint.climbZones[0]
       );
+      for (const extraClimb of blueprint.climbZones.slice(1)) {
+        const vx = extraClimb.x + extraClimb.width / 2;
+        const g = this.scene.add.graphics().setDepth(4);
+        g.lineStyle(4, 0x355c58, 0.92);
+        g.lineBetween(vx, extraClimb.y, vx, extraClimb.y + extraClimb.height);
+        g.lineStyle(2, 0x5eead4, 0.55);
+        g.lineBetween(vx - 4, extraClimb.y + 8, vx + 4, extraClimb.y + extraClimb.height - 8);
+        ownedDisplayObjects.push(g);
+      }
     } else if (isShelter) {
       shelterArt = new ShelterArtLayer(this.scene);
       shelterArt.build(
@@ -95,6 +104,15 @@ export class RoomManager {
         blueprint.climbZones[0],
         blueprint.npc ? { x: blueprint.npc.x, y: blueprint.npc.y } : { x: 1050, y: 760 }
       );
+      for (const extraClimb of blueprint.climbZones.slice(1)) {
+        const vx = extraClimb.x + extraClimb.width / 2;
+        const g = this.scene.add.graphics().setDepth(4);
+        g.lineStyle(4, 0x3c5e59, 0.9);
+        g.lineBetween(vx, extraClimb.y, vx, extraClimb.y + extraClimb.height);
+        g.lineStyle(2, 0x5eead4, 0.45);
+        g.lineBetween(vx - 3, extraClimb.y + 8, vx + 3, extraClimb.y + extraClimb.height - 8);
+        ownedDisplayObjects.push(g);
+      }
     } else {
       this.buildThemedRoomVisuals(blueprint, ownedDisplayObjects);
     }
@@ -141,6 +159,9 @@ export class RoomManager {
       triggerInteractionEffect: (effect: string, listenerX?: number) => {
         if (effect === "npc_talk") {
           shelterArt?.playCaretakerReaction();
+        } else if (effect === "lever_pulled" || effect === "shortcut_opened") {
+          // Visual + audio confirmation happens smoothly when persistent worldState applies.
+          this.scene.cameras.main.shake(90, 0.0022);
         } else {
           objectsView.playCrystalPulse(listenerX);
         }

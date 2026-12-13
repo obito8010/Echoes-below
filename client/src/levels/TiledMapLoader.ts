@@ -93,10 +93,10 @@ export class TiledMapLoader {
     const transitions: LevelTransitionSpec[] = [];
     const spawns: Record<string, RoomSpawnPair> = { ...base.spawns };
 
-    let plateA = { ...base.plates[0] };
-    let plateB = { ...base.plates[1] };
-    let door = { ...base.door };
-    let crystal = { ...base.crystal };
+    let plateA = base.plates[0] ? { ...base.plates[0] } : null;
+    let plateB = base.plates[1] ? { ...base.plates[1] } : null;
+    let door = base.door ? { ...base.door } : null;
+    let crystal = base.crystal ? { ...base.crystal } : null;
 
     for (const layer of json.layers) {
       const layerName = layer.name.toLowerCase();
@@ -231,7 +231,10 @@ export class TiledMapLoader {
       waterZones: waterZones.length > 0 ? waterZones : base.waterZones,
       metalZones: metalZones.length > 0 ? metalZones : base.metalZones,
       hideZones: hideZones.length > 0 ? hideZones : base.hideZones,
-      plates: [plateA, plateB],
+      plates: [plateA, plateB].filter(
+        (p): p is { id: "plate_a" | "plate_b"; x: number; y: number; width: number; height: number } =>
+          Boolean(p)
+      ),
       door,
       crystal,
       enemies: enemies.length > 0 ? enemies : base.enemies,

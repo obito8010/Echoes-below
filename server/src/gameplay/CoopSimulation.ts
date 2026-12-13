@@ -93,9 +93,21 @@ export type PebbleThrowBroadcast = {
   soundKind: SoundKind;
 };
 
+export type PersistentWorldStateSnapshot = {
+  discoveredRegions: string[];
+  exploredTransitions: string[];
+  activatedLevers: string[];
+  openedShortcuts: string[];
+  unlockedPassages: string[];
+  activatedShelters: string[];
+  discoveredSecrets: string[];
+  worldChanges: string[];
+};
+
 export type WorldSnapshot = {
   serverTime: number;
   roomId: string;
+  regionId: string;
   roomOrder: number;
   roomTitle: string;
   players: [SyncedPlayerState, SyncedPlayerState];
@@ -111,6 +123,7 @@ export type WorldSnapshot = {
     spawnB: { x: number; y: number };
   };
   discoveredSecrets: string[];
+  worldState: PersistentWorldStateSnapshot;
   enemies: SyncedEnemyState[];
   listener: SyncedListenerSnapshot | null;
   expeditionComplete: boolean;
@@ -170,6 +183,16 @@ export class CoopSimulation {
   private pendingSoundWaves: SoundWaveBroadcast[] = [];
   private readonly roomMemory = new Map<string, PersistentRoomMemory>();
 
+  // Persistent interconnected world-state across all visited regions
+  private readonly discoveredRegions = new Set<string>();
+  private readonly exploredTransitions = new Set<string>();
+  private readonly activatedLevers = new Set<string>();
+  private readonly openedShortcuts = new Set<string>();
+  private readonly unlockedPassages = new Set<string>();
+  private readonly activatedShelters = new Set<string>();
+  private readonly globalDiscoveredSecrets = new Set<string>();
+  private readonly worldChanges = new Set<string>();
+
   constructor(
     slot1: { sessionId: string | null; characterId: "character_a" | "character_b" },
     slot2: { sessionId: string | null; characterId: "character_a" | "character_b" },
@@ -177,6 +200,7 @@ export class CoopSimulation {
   ) {
     this.roomId = initialRoomId;
     this.room = getRoomBlueprint(initialRoomId);
+    this.discoveredRegions.add(this.room.regionId);
     const spawn = this.room.spawns.default;
 
     this.players = [
@@ -361,7 +385,7 @@ export class CoopSimulation {
   handleInteractionRequest(sessionId: string): {
     accepted: boolean;
     reason?: string;
-    effect?: "crystal_pulse" | "npc_talk";
+    effect?: "crystal_pulse" | "npc_talk" | "lever_pulled" | "shortcut_opened";
     notice?: string;
   } {
     const player = this.players.find((p) => p.sessionId === sessionId);
@@ -369,6 +393,64 @@ export class CoopSimulation {
       return { accepted: false, reason: "Player not connected." };
     }
 
+    // 1. Unlockable / breakable shortcut walls (with optional directional side check)
+    for (const wall of this.room.shortcutWalls) {
+      if (wall.kind === "gate" || wall.interactRadius <= 0 || this.hasWorldFlag(wall.flagId)) {
+        continue;
+      }
+      const cx = wall.x;
+      const cy = wall.y + wall.height / 2;
+      const distWall = Math.hypot(player.x - cx, player.y - 24 - cy);
+      if (distWall > wall.interactRadius + Math.max(wall.width, wall.height) * 0.45) {
+        continue;
+      }
+
+      if (wall.openFromSide === "right" && player.x < wall.x + 8) {
+        return {
+          accepted: false,
+          reason: "Sealed from this side. Look for a way around to open the shortcut.",
+        };
+      }
+      if (wall.openFromSide === "left" && player.x > wall.x - 8) {
+        return {
+          accepted: false,
+          reason: "Sealed from this side. Look for a route from the opposite chamber.",
+        };
+      }
+
+      this.openedShortcuts.add(wall.flagId);
+      this.unlockedPassages.add(wall.flagId);
+      this.worldChanges.add(`shortcut:${wall.flagId}`);
+      return {
+        accepted: true,
+        effect: "shortcut_opened",
+        notice: wall.notice,
+      };
+    }
+
+    // 2. Interactive levers (unlock gates/passages persistently)
+    for (const lever of this.room.levers) {
+      const distLever = Math.hypot(player.x - lever.x, player.y - lever.y);
+      if (distLever > lever.interactRadius) {
+        continue;
+      }
+      if (this.activatedLevers.has(lever.flagId)) {
+        return {
+          accepted: false,
+          reason: "This mechanism has already been unlocked.",
+        };
+      }
+      this.activatedLevers.add(lever.flagId);
+      this.unlockedPassages.add(lever.flagId);
+      this.worldChanges.add(`lever:${lever.flagId}`);
+      return {
+        accepted: true,
+        effect: "lever_pulled",
+        notice: lever.notice,
+      };
+    }
+
+    // 3. NPC dialogue interaction
     const npc = this.room.npc;
     if (npc && npc.lines.length > 0) {
       const npcDist = Math.hypot(player.x - npc.x, player.y - npc.y);
@@ -383,16 +465,27 @@ export class CoopSimulation {
       }
     }
 
-    const dx = player.x - this.room.crystal.x;
-    const dy = player.y - this.room.crystal.y;
-    const dist = Math.hypot(dx, dy);
-
-    if (dist > this.room.crystal.interactRadius) {
+    // 4. Optional Resonance Crystal pulse
+    const crystal = this.room.crystal;
+    if (!crystal) {
       return {
         accepted: false,
         reason: npc
-          ? "Move closer to the Caretaker or Resonance Crystal to interact."
-          : "Move closer to the Resonance Crystal to interact.",
+          ? "Move closer to the Caretaker, a lever, or a weakened shortcut wall."
+          : "No active mechanism within reach.",
+      };
+    }
+
+    const dx = player.x - crystal.x;
+    const dy = player.y - crystal.y;
+    const dist = Math.hypot(dx, dy);
+
+    if (dist > crystal.interactRadius) {
+      return {
+        accepted: false,
+        reason: npc
+          ? "Move closer to the Caretaker, Resonance Crystal, or a shortcut wall."
+          : "Move closer to the Resonance Crystal or a weakened shortcut wall.",
       };
     }
 
@@ -409,7 +502,7 @@ export class CoopSimulation {
       enemy.stunRemainingMs = 4000;
       enemy.vx = 0;
     }
-    this.listener?.repel(this.room.crystal.x);
+    this.listener?.repel(crystal.x);
 
     return { accepted: true, effect: "crystal_pulse" };
   }
@@ -468,19 +561,29 @@ export class CoopSimulation {
     // Periodic movement footstep / splash / metal grate sounds
     this.emitPeriodicLocomotionSounds();
 
-    // 1. Co-op dual pressure plates & Sealed Door
-    const [plateADef, plateBDef] = this.room.plates;
-    this.plateA = this.players.some(
-      (p) => p.connected && this.isOnPlate(p, plateADef)
-    );
-    this.plateB = this.players.some(
-      (p) => p.connected && this.isOnPlate(p, plateBDef)
-    );
-    if (this.plateA && this.plateB && !this.doorOpen) {
+    // 1. Optional pressure plates & door (where a room includes one)
+    const plateADef = this.room.plates[0];
+    const plateBDef = this.room.plates[1];
+    this.plateA = plateADef
+      ? this.players.some((p) => p.connected && this.isOnPlate(p, plateADef))
+      : false;
+    this.plateB = plateBDef
+      ? this.players.some((p) => p.connected && this.isOnPlate(p, plateBDef))
+      : false;
+    if (
+      this.room.door &&
+      plateADef &&
+      plateBDef &&
+      this.plateA &&
+      this.plateB &&
+      !this.doorOpen
+    ) {
       this.doorOpen = true;
+      this.unlockedPassages.add(`door:${this.roomId}`);
+      this.worldChanges.add(`door_opened:${this.roomId}`);
     }
 
-    // 2. Checkpoints
+    // 2. Checkpoints & Shelter activation tracking
     for (const cp of this.room.checkpoints) {
       if (cp.id === this.activeCheckpointId) {
         continue;
@@ -494,6 +597,10 @@ export class CoopSimulation {
       if (touched) {
         this.activeCheckpointId = cp.id;
         activatedCheckpoint = cp.id;
+        if (this.room.isShelter) {
+          this.activatedShelters.add(this.room.regionId);
+          this.worldChanges.add(`shelter_lit:${this.room.regionId}`);
+        }
       }
     }
 
@@ -512,6 +619,8 @@ export class CoopSimulation {
       );
       if (entered) {
         this.discoveredSecrets.add(secret.id);
+        this.globalDiscoveredSecrets.add(secret.id);
+        this.worldChanges.add(`secret:${secret.id}`);
         discoveredSecret = secret.id;
       }
     }
@@ -568,20 +677,21 @@ export class CoopSimulation {
       p.atExitGate = Boolean(
         exitTransition &&
           p.connected &&
-          (!exitTransition.requiresDoor || this.doorOpen) &&
+          this.isTransitionUnlocked(exitTransition) &&
           this.isInsideTransition(p, exitTransition)
       );
     }
 
     if (this.transitionLockMs <= 0) {
       for (const transition of this.room.transitions) {
-        if (transition.requiresDoor && !this.doorOpen) {
+        if (!this.isTransitionUnlocked(transition)) {
           continue;
         }
         const bothInZone = this.players.every(
           (p) => p.connected && this.isInsideTransition(p, transition)
         );
         if (bothInZone) {
+          this.exploredTransitions.add(`${this.roomId}:${transition.id}`);
           transitionedTo = this.loadRoom(
             transition.targetRoomId,
             transition.targetSpawnKey
@@ -619,6 +729,7 @@ export class CoopSimulation {
     return {
       serverTime: Date.now(),
       roomId: this.roomId,
+      regionId: this.room.regionId,
       roomOrder: this.room.order,
       roomTitle: this.room.title,
       players: [{ ...this.players[0] }, { ...this.players[1] }],
@@ -633,10 +744,41 @@ export class CoopSimulation {
         ? { spawnA: activeCp.spawnA, spawnB: activeCp.spawnB }
         : defaultSpawn,
       discoveredSecrets: Array.from(this.discoveredSecrets),
+      worldState: {
+        discoveredRegions: Array.from(this.discoveredRegions),
+        exploredTransitions: Array.from(this.exploredTransitions),
+        activatedLevers: Array.from(this.activatedLevers),
+        openedShortcuts: Array.from(this.openedShortcuts),
+        unlockedPassages: Array.from(this.unlockedPassages),
+        activatedShelters: Array.from(this.activatedShelters),
+        discoveredSecrets: Array.from(this.globalDiscoveredSecrets),
+        worldChanges: Array.from(this.worldChanges),
+      },
       enemies: this.enemies.map((e) => ({ ...e })),
       listener: this.listener ? this.listener.getSnapshot() : null,
       expeditionComplete: this.expeditionComplete,
     };
+  }
+
+  private hasWorldFlag(flagId: string): boolean {
+    return (
+      this.activatedLevers.has(flagId) ||
+      this.openedShortcuts.has(flagId) ||
+      this.unlockedPassages.has(flagId)
+    );
+  }
+
+  private isTransitionUnlocked(t: {
+    requiresDoor: boolean;
+    requiredFlag?: string;
+  }): boolean {
+    if (t.requiresDoor && !this.doorOpen) {
+      return false;
+    }
+    if (t.requiredFlag && !this.hasWorldFlag(t.requiredFlag)) {
+      return false;
+    }
+    return true;
   }
 
   private emitPeriodicLocomotionSounds(): void {
@@ -722,6 +864,7 @@ export class CoopSimulation {
 
     this.roomId = targetRoomId;
     this.room = getRoomBlueprint(targetRoomId);
+    this.discoveredRegions.add(this.room.regionId);
     const restored = this.roomMemory.get(targetRoomId);
 
     this.plateA = false;

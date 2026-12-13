@@ -8,6 +8,7 @@ export class FollowCamera {
   private readonly camera: Phaser.Cameras.Scene2D.Camera;
   private currentTarget: Phaser.GameObjects.GameObject | null = null;
   private lookAheadX = 0;
+  private lookAheadY = 0;
   private entranceTween: Phaser.Tweens.Tween | null = null;
 
   constructor(
@@ -30,22 +31,26 @@ export class FollowCamera {
 
     if (snapImmediately && "x" in target && "y" in target) {
       this.lookAheadX = 0;
+      this.lookAheadY = 0;
       this.camera.setFollowOffset(0, 44);
       const positioned = target as unknown as { x: number; y: number };
       this.camera.centerOn(positioned.x, positioned.y - 44);
     }
   }
 
-  update(deltaMs: number, targetVx: number): void {
+  update(deltaMs: number, targetVx: number, targetVy = 0): void {
     if (!this.currentTarget) {
       return;
     }
 
-    const desiredLookAhead =
+    const desiredLookAheadX =
       Math.abs(targetVx) > 25 ? Math.sign(targetVx) * -76 : 0;
+    const desiredLookAheadY =
+      targetVy > 220 ? -58 : targetVy < -180 ? 28 : 0;
     const t = Math.min(1, (deltaMs / 1000) * 3.2);
-    this.lookAheadX = Phaser.Math.Linear(this.lookAheadX, desiredLookAhead, t);
-    this.camera.setFollowOffset(this.lookAheadX, 44);
+    this.lookAheadX = Phaser.Math.Linear(this.lookAheadX, desiredLookAheadX, t);
+    this.lookAheadY = Phaser.Math.Linear(this.lookAheadY, desiredLookAheadY, t);
+    this.camera.setFollowOffset(this.lookAheadX, 44 + this.lookAheadY);
   }
 
   playEntranceFraming(): void {

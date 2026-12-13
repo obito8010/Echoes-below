@@ -174,6 +174,17 @@ export class ShelterArtLayer {
     vault.lineStyle(2.5, 0x2a4552, 0.85);
     vault.strokeRect(540, 220, 960, 240);
 
+    // Lower vertical drop-down shaft walls (x: 340..460, y: 760..1120)
+    vault.fillStyle(0x05090d, 0.92);
+    vault.fillRect(340, 760, 120, Math.max(200, worldHeight - 760));
+    vault.lineStyle(2, 0x334155, 0.75);
+    vault.beginPath();
+    vault.moveTo(340, 760);
+    vault.lineTo(340, worldHeight);
+    vault.moveTo(460, 760);
+    vault.lineTo(460, worldHeight);
+    vault.strokePath();
+
     // Subtle arched shelter alcove behind the Caretaker & bench
     vault.fillStyle(0x081016, 0.85);
     vault.fillRoundedRect(740, 440, 560, 320, { tl: 180, tr: 180, bl: 0, br: 0 });

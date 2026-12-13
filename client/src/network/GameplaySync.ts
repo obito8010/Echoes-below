@@ -98,9 +98,21 @@ export type SyncedEnemySnapshot = {
   stunRemainingMs: number;
 };
 
+export type PersistentWorldStateSnapshot = {
+  discoveredRegions: string[];
+  exploredTransitions: string[];
+  activatedLevers: string[];
+  openedShortcuts: string[];
+  unlockedPassages: string[];
+  activatedShelters: string[];
+  discoveredSecrets: string[];
+  worldChanges: string[];
+};
+
 export type WorldSnapshot = {
   serverTime: number;
   roomId: string;
+  regionId: string;
   roomOrder: number;
   roomTitle: string;
   players: [SyncedPlayerSnapshot, SyncedPlayerSnapshot];
@@ -116,6 +128,7 @@ export type WorldSnapshot = {
     spawnB: { x: number; y: number };
   };
   discoveredSecrets: string[];
+  worldState: PersistentWorldStateSnapshot;
   enemies: SyncedEnemySnapshot[];
   listener: SyncedListenerSnapshot | null;
   expeditionComplete: boolean;

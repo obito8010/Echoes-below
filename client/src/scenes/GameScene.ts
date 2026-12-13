@@ -102,6 +102,10 @@ export class GameScene extends Phaser.Scene {
   private localDoorOpen = false;
   private localCheckpointId: string | null = null;
   private localDiscoveredSecrets = new Set<string>();
+  private localDiscoveredRegions = new Set<string>(["awakening"]);
+  private localOpenedFlags = new Set<string>();
+  private localOpenDoors = new Set<string>();
+  private localActivatedShelters = new Set<string>();
   private localCaretakerLine = 0;
 
   // HUD & overlays
@@ -202,7 +206,11 @@ export class GameScene extends Phaser.Scene {
     );
 
     if (!this.isTransitioning) {
-      this.followCamera.update(delta, focusBody?.velocity.x ?? 0);
+      this.followCamera.update(
+        delta,
+        focusBody?.velocity.x ?? 0,
+        focusBody?.velocity.y ?? 0
+      );
     }
 
     if (this.listenerCueCooldownMs > 0) {
@@ -285,6 +293,10 @@ export class GameScene extends Phaser.Scene {
               active.blueprint.npc.x,
               listenerX ?? active.blueprint.npc.x
             );
+          } else if (effect === "lever_pulled") {
+            this.showBanner("Ancient Mechanism Activated");
+          } else if (effect === "shortcut_opened") {
+            this.showBanner("Shortcut Opened");
           }
         },
         onCheckpointActivated: () => {
@@ -606,15 +618,6 @@ export class GameScene extends Phaser.Scene {
     const interactNow = this.pendingServerInteract;
     this.pendingServerHurt = false;
     this.pendingServerInteract = false;
-    this.lastListenerState = null;
-    this.listenerCueCooldownMs = 0;
-    this.wasExpeditionComplete = false;
-    this.localCameraFocusSlot = 1;
-    this.localDoorOpen = false;
-    this.localCheckpointId = null;
-    this.localDiscoveredSecrets.clear();
-    this.localCaretakerLine = 0;
-    SoundEngine.installGestureUnlock();
 
     const animState = this.localActor.animator.update(delta, {
       motion,
@@ -780,24 +783,58 @@ export class GameScene extends Phaser.Scene {
       actor.isClimbing = false;
     }
 
-    const nearCrystal =
-      Math.hypot(sprite.x - bp.crystal.x, sprite.y - bp.crystal.y) <= 95;
+    const nearCrystal = bp.crystal
+      ? Math.hypot(sprite.x - bp.crystal.x, sprite.y - bp.crystal.y) <= 95
+      : false;
     const nearNpc = bp.npc
       ? Math.hypot(sprite.x - bp.npc.x, sprite.y - bp.npc.y) <= 115
       : false;
+    const nearLever = (bp.levers ?? []).find(
+      (lv) =>
+        !this.localOpenedFlags.has(lv.flagId) &&
+        Math.abs(sprite.x - lv.x) <= 72 &&
+        Math.abs(sprite.y - lv.y) <= 85
+    );
+    const nearShortcut = (bp.shortcutWalls ?? []).find(
+      (sw) =>
+        sw.kind !== "gate" &&
+        !this.localOpenedFlags.has(sw.flagId) &&
+        Math.abs(sprite.x - sw.x) <= 92 &&
+        sprite.y >= sw.y - 24 &&
+        sprite.y <= sw.y + sw.height + 28
+    );
 
     const triggerInteract = Boolean(
-      ctrl.interactPressed && (nearCrystal || nearNpc)
+      ctrl.interactPressed && (nearCrystal || nearNpc || nearLever || nearShortcut)
     );
 
     if (triggerInteract) {
-      if (nearNpc && bp.npc) {
+      if (nearShortcut) {
+        const sideOk =
+          !nearShortcut.openFromSide ||
+          nearShortcut.openFromSide === "any" ||
+          (nearShortcut.openFromSide === "left" && sprite.x < nearShortcut.x) ||
+          (nearShortcut.openFromSide === "right" && sprite.x > nearShortcut.x) ||
+          (nearShortcut.openFromSide === "above" && sprite.y < nearShortcut.y + nearShortcut.height * 0.5) ||
+          (nearShortcut.openFromSide === "below" && sprite.y > nearShortcut.y + nearShortcut.height * 0.5);
+        if (sideOk) {
+          this.localOpenedFlags.add(nearShortcut.flagId);
+          activeRoom.triggerInteractionEffect("shortcut_opened", sprite.x);
+          this.showBanner("Shortcut Broken Open!");
+        } else {
+          this.showBanner("Blocked from this side — find another route.");
+        }
+      } else if (nearLever) {
+        this.localOpenedFlags.add(nearLever.flagId);
+        activeRoom.triggerInteractionEffect("lever_pulled", sprite.x);
+        this.showBanner("Ancient Lever Pulled!");
+      } else if (nearNpc && bp.npc) {
         activeRoom.triggerInteractionEffect("npc_talk", sprite.x);
         GameSoundEffects.playCaretakerChime(bp.npc.x, sprite.x);
         const lines = [
           "Rest beneath the amber lantern, little wanderers.",
-          "Both players can hold separate floor seals at once.",
-          "Watch your footing across the ruins ahead.",
+          "Some paths drop back to earlier depths or open shortcuts.",
+          "Look for levers and fractured stone barriers ahead.",
         ];
         this.showBanner(
           `${bp.npc.name}: "${lines[this.localCaretakerLine % lines.length]}"`
@@ -808,7 +845,7 @@ export class GameScene extends Phaser.Scene {
       }
     }
 
-    const wantsCrouch = ctrl.crouchHeld && !nearCrystal && !nearNpc;
+    const wantsCrouch = ctrl.crouchHeld && !nearCrystal && !nearNpc && !nearLever && !nearShortcut;
 
     let envMode: MovementEnvironmentMode = "normal";
     if (actor.isClimbing) {
@@ -891,12 +928,20 @@ export class GameScene extends Phaser.Scene {
       Math.abs(sx - plate.x) <= plate.width * 0.55 &&
       Math.abs(sy - (plate.y + plate.height)) <= 28;
 
-    const [pA, pB] = bp.plates;
-    const plateA = onPlate(s1.x, s1.y, pA) || onPlate(s2.x, s2.y, pA);
-    const plateB = onPlate(s1.x, s1.y, pB) || onPlate(s2.x, s2.y, pB);
-    if (plateA && plateB && !this.localDoorOpen) {
+    const pA = bp.plates[0] ?? null;
+    const pB = bp.plates[1] ?? null;
+    const plateA = pA ? onPlate(s1.x, s1.y, pA) || onPlate(s2.x, s2.y, pA) : false;
+    const plateB = pB ? onPlate(s1.x, s1.y, pB) || onPlate(s2.x, s2.y, pB) : false;
+    if (pA && pB && plateA && plateB && !this.localDoorOpen) {
       this.localDoorOpen = true;
+      this.localOpenDoors.add(bp.roomId);
       this.showBanner("Ancient Seal Unlatched!");
+    }
+
+    const regionId = bp.regionId ?? bp.roomId;
+    this.localDiscoveredRegions.add(regionId);
+    if (bp.isShelter) {
+      this.localActivatedShelters.add(bp.roomId);
     }
 
     for (const cp of bp.checkpoints) {
@@ -938,6 +983,7 @@ export class GameScene extends Phaser.Scene {
     const dummySnap: WorldSnapshot = {
       serverTime: Date.now(),
       roomId: bp.roomId,
+      regionId: bp.regionId ?? bp.roomId,
       roomOrder: bp.order,
       roomTitle: bp.title,
       players: [
@@ -962,7 +1008,10 @@ export class GameScene extends Phaser.Scene {
           landingSpeed: 0,
           animState: "idle",
           atExitGate: Boolean(
-            exitTr && (!exitTr.requiresDoor || this.localDoorOpen) && inPortal(s1.x, s1.y, exitTr)
+            exitTr &&
+              (!exitTr.requiresDoor || this.localDoorOpen) &&
+              (!exitTr.requiredFlag || this.localOpenedFlags.has(exitTr.requiredFlag)) &&
+              inPortal(s1.x, s1.y, exitTr)
           ),
         },
         {
@@ -986,7 +1035,10 @@ export class GameScene extends Phaser.Scene {
           landingSpeed: 0,
           animState: "idle",
           atExitGate: Boolean(
-            exitTr && (!exitTr.requiresDoor || this.localDoorOpen) && inPortal(s2.x, s2.y, exitTr)
+            exitTr &&
+              (!exitTr.requiresDoor || this.localDoorOpen) &&
+              (!exitTr.requiredFlag || this.localOpenedFlags.has(exitTr.requiredFlag)) &&
+              inPortal(s2.x, s2.y, exitTr)
           ),
         },
       ],
@@ -996,6 +1048,16 @@ export class GameScene extends Phaser.Scene {
       activeCheckpointId: this.localCheckpointId,
       checkpointPos: bp.spawns.default,
       discoveredSecrets: Array.from(this.localDiscoveredSecrets),
+      worldState: {
+        discoveredRegions: Array.from(this.localDiscoveredRegions),
+        exploredTransitions: [],
+        activatedLevers: Array.from(this.localOpenedFlags),
+        openedShortcuts: Array.from(this.localOpenedFlags),
+        unlockedPassages: Array.from(this.localOpenedFlags),
+        activatedShelters: Array.from(this.localActivatedShelters),
+        discoveredSecrets: Array.from(this.localDiscoveredSecrets),
+        worldChanges: Array.from(this.localOpenedFlags),
+      },
       enemies: [],
       listener: null,
       expeditionComplete: false,
@@ -1005,6 +1067,9 @@ export class GameScene extends Phaser.Scene {
 
     for (const tr of bp.transitions) {
       if (tr.requiresDoor && !this.localDoorOpen) {
+        continue;
+      }
+      if (tr.requiredFlag && !this.localOpenedFlags.has(tr.requiredFlag)) {
         continue;
       }
       if (inPortal(s1.x, s1.y, tr) && inPortal(s2.x, s2.y, tr)) {
@@ -1032,10 +1097,12 @@ export class GameScene extends Phaser.Scene {
         return;
       }
       this.currentRoomId = loaded.blueprint.roomId;
-      this.localDoorOpen = false;
+      this.localDoorOpen = this.localOpenDoors.has(loaded.blueprint.roomId);
       this.localCheckpointId = null;
-      this.localDiscoveredSecrets.clear();
       this.localCaretakerLine = 0;
+      this.localDiscoveredRegions.add(
+        loaded.blueprint.regionId ?? loaded.blueprint.roomId
+      );
 
       if (this.hudHeaderTitleEl) {
         this.hudHeaderTitleEl.textContent = loaded.blueprint.title;

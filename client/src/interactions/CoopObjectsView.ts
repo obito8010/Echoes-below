@@ -1,11 +1,14 @@
 import Phaser from "phaser";
 import { GameSoundEffects } from "../audio/GameSoundEffects";
-import type { RoomBlueprint } from "../levels/LevelTypes";
+import type { RoomBlueprint, TransitionDirection } from "../levels/LevelTypes";
 import type { WorldSnapshot } from "../network/GameplaySync";
 
 type TransitionVisual = {
   id: string;
+  x: number;
   requiresDoor: boolean;
+  requiredFlag?: string;
+  direction?: TransitionDirection;
   arch: Phaser.GameObjects.Rectangle;
   lanternLeft: Phaser.GameObjects.Arc;
   lanternRight: Phaser.GameObjects.Arc;
@@ -22,34 +25,67 @@ type SecretVisual = {
   revealed: boolean;
 };
 
+type LeverVisual = {
+  id: string;
+  x: number;
+  flagId: string;
+  handle: Phaser.GameObjects.Rectangle;
+  orb: Phaser.GameObjects.Arc;
+  activated: boolean;
+};
+
+type ShortcutWallVisual = {
+  id: string;
+  x: number;
+  flagId: string;
+  kind: "breakable" | "gate" | "root_barrier";
+  wallRect: Phaser.GameObjects.Rectangle;
+  detailGfx: Phaser.GameObjects.Graphics;
+  body: Phaser.Physics.Arcade.StaticBody;
+  isOpen: boolean;
+};
+
+function hasWorldFlag(snapshot: WorldSnapshot, flagId: string): boolean {
+  const ws = snapshot.worldState;
+  if (!ws) return false;
+  return (
+    ws.openedShortcuts.includes(flagId) ||
+    ws.activatedLevers.includes(flagId) ||
+    ws.unlockedPassages.includes(flagId)
+  );
+}
+
 /**
- * Renders diegetic interactive objects for any of the 10 rooms:
- * dual seal plates, energy conduits, Resonance Crystal, Sealed Ancient Door,
- * checkpoints, hazards, secret path veils, and multi-way room transitions.
+ * Renders diegetic interactive objects across connected regions:
+ * optional pressure plates & energy conduits, Resonance Crystals, Sealed Doors,
+ * levers, breakable/gated shortcut barriers, checkpoints, hazards, secret veils,
+ * and multi-directional region transitions (east, west, shaft_up, drop_down, secret).
  */
 export class CoopObjectsView {
   private readonly ownedObjects: Phaser.GameObjects.GameObject[] = [];
 
-  private readonly plateABox: Phaser.GameObjects.Rectangle;
-  private readonly plateAGlow: Phaser.GameObjects.Ellipse;
-  private readonly plateBBox: Phaser.GameObjects.Rectangle;
-  private readonly plateBGlow: Phaser.GameObjects.Ellipse;
+  private readonly plateABox: Phaser.GameObjects.Rectangle | null = null;
+  private readonly plateAGlow: Phaser.GameObjects.Ellipse | null = null;
+  private readonly plateBBox: Phaser.GameObjects.Rectangle | null = null;
+  private readonly plateBGlow: Phaser.GameObjects.Ellipse | null = null;
 
-  private readonly conduitA: Phaser.GameObjects.Graphics;
-  private readonly conduitB: Phaser.GameObjects.Graphics;
+  private readonly conduitA: Phaser.GameObjects.Graphics | null = null;
+  private readonly conduitB: Phaser.GameObjects.Graphics | null = null;
 
-  private readonly crystalShape: Phaser.GameObjects.Polygon;
-  private readonly crystalHalo: Phaser.GameObjects.Arc;
+  private readonly crystalShape: Phaser.GameObjects.Polygon | null = null;
+  private readonly crystalHalo: Phaser.GameObjects.Arc | null = null;
 
-  private readonly doorRect: Phaser.GameObjects.Rectangle;
-  private readonly doorSealLeft: Phaser.GameObjects.Arc;
-  private readonly doorSealRight: Phaser.GameObjects.Arc;
-  private readonly doorBody: Phaser.Physics.Arcade.StaticBody;
-  private readonly doorOpenY: number;
+  private readonly doorRect: Phaser.GameObjects.Rectangle | null = null;
+  private readonly doorSealLeft: Phaser.GameObjects.Arc | null = null;
+  private readonly doorSealRight: Phaser.GameObjects.Arc | null = null;
+  private readonly doorBody: Phaser.Physics.Arcade.StaticBody | null = null;
+  private readonly doorOpenY: number = 0;
   private isDoorOpen = false;
   private prevPlateA = false;
   private prevPlateB = false;
 
+  private readonly levers: LeverVisual[] = [];
+  private readonly shortcutWalls: ShortcutWallVisual[] = [];
   private readonly transitions: TransitionVisual[] = [];
   private readonly checkpoints: CheckpointVisual[] = [];
   private readonly secrets: SecretVisual[] = [];
@@ -59,90 +95,201 @@ export class CoopObjectsView {
     private readonly blueprint: RoomBlueprint,
     solidGroup: Phaser.Physics.Arcade.StaticGroup
   ) {
-    const [pA, pB] = blueprint.plates;
+    const pA = blueprint.plates[0] ?? null;
+    const pB = blueprint.plates[1] ?? null;
 
-    this.plateAGlow = this.track(
-      scene.add
-        .ellipse(pA.x, pA.y + 4, pA.width * 1.2, 22, 0x2dd4bf, 0.14)
-        .setDepth(4)
-    );
-    this.plateABox = this.track(
-      scene.add
-        .rectangle(pA.x, pA.y + pA.height / 2, pA.width, pA.height, 0x162a33)
-        .setStrokeStyle(2, 0x5eead4, 0.75)
-        .setDepth(5)
-    );
+    if (pA) {
+      this.plateAGlow = this.track(
+        scene.add
+          .ellipse(pA.x, pA.y + 4, pA.width * 1.2, 22, 0x2dd4bf, 0.14)
+          .setDepth(4)
+      );
+      this.plateABox = this.track(
+        scene.add
+          .rectangle(pA.x, pA.y + pA.height / 2, pA.width, pA.height, 0x162a33)
+          .setStrokeStyle(2, 0x5eead4, 0.75)
+          .setDepth(5)
+      );
+    }
 
-    this.plateBGlow = this.track(
-      scene.add
-        .ellipse(pB.x, pB.y + 4, pB.width * 1.2, 22, 0x2dd4bf, 0.14)
-        .setDepth(4)
-    );
-    this.plateBBox = this.track(
-      scene.add
-        .rectangle(pB.x, pB.y + pB.height / 2, pB.width, pB.height, 0x162a33)
-        .setStrokeStyle(2, 0x5eead4, 0.75)
-        .setDepth(5)
-    );
+    if (pB) {
+      this.plateBGlow = this.track(
+        scene.add
+          .ellipse(pB.x, pB.y + 4, pB.width * 1.2, 22, 0x2dd4bf, 0.14)
+          .setDepth(4)
+      );
+      this.plateBBox = this.track(
+        scene.add
+          .rectangle(pB.x, pB.y + pB.height / 2, pB.width, pB.height, 0x162a33)
+          .setStrokeStyle(2, 0x5eead4, 0.75)
+          .setDepth(5)
+      );
+    }
 
-    this.conduitA = this.track(scene.add.graphics().setDepth(3));
-    this.conduitB = this.track(scene.add.graphics().setDepth(3));
-    this.drawConduit(
-      this.conduitA,
-      pA.x,
-      pA.y + pA.height,
-      blueprint.door.x - 10,
-      blueprint.door.y + 88,
-      false
-    );
-    this.drawConduit(
-      this.conduitB,
-      pB.x,
-      pB.y + pB.height,
-      blueprint.door.x - 10,
-      blueprint.door.y + 132,
-      false
-    );
+    // Sealed Ancient Door (optional in interconnected non-door regions)
+    if (blueprint.door) {
+      const d = blueprint.door;
+      const doorCenterY = d.y + d.height / 2;
+      this.doorOpenY = d.y - d.height * 0.45;
 
-    // Resonance Crystal
-    const c = blueprint.crystal;
-    this.crystalHalo = this.track(
-      scene.add.circle(c.x, c.y - 24, 30, 0x67e8f9, 0.16).setDepth(4)
-    );
-    this.crystalShape = this.track(
-      scene.add
-        .polygon(c.x, c.y - 24, [0, -22, 14, 0, 0, 22, -14, 0], 0x164e63, 0.95)
-        .setStrokeStyle(2, 0x67e8f9, 0.95)
-        .setDepth(5)
-    );
+      this.doorRect = this.track(
+        scene.add
+          .rectangle(d.x, doorCenterY, d.width, d.height, 0x152730)
+          .setStrokeStyle(2.5, 0x457d8a, 0.95)
+          .setDepth(5)
+      );
+      scene.physics.add.existing(this.doorRect, true);
+      solidGroup.add(this.doorRect);
+      this.doorBody = this.doorRect.body as Phaser.Physics.Arcade.StaticBody;
 
-    // Sealed Ancient Door
-    const d = blueprint.door;
-    const doorCenterY = d.y + d.height / 2;
-    this.doorOpenY = d.y - d.height * 0.45;
+      this.doorSealLeft = this.track(
+        scene.add
+          .circle(d.x - 9, doorCenterY - 18, 7, 0x1e3a46, 0.9)
+          .setStrokeStyle(2, 0x5eead4, 0.45)
+          .setDepth(6)
+      );
+      this.doorSealRight = this.track(
+        scene.add
+          .circle(d.x + 9, doorCenterY + 18, 7, 0x1e3a46, 0.9)
+          .setStrokeStyle(2, 0x5eead4, 0.45)
+          .setDepth(6)
+      );
 
-    this.doorRect = this.track(
-      scene.add
-        .rectangle(d.x, doorCenterY, d.width, d.height, 0x152730)
-        .setStrokeStyle(2.5, 0x457d8a, 0.95)
-        .setDepth(5)
-    );
-    scene.physics.add.existing(this.doorRect, true);
-    solidGroup.add(this.doorRect);
-    this.doorBody = this.doorRect.body as Phaser.Physics.Arcade.StaticBody;
+      if (pA) {
+        this.conduitA = this.track(scene.add.graphics().setDepth(3));
+        this.drawConduit(
+          this.conduitA,
+          pA.x,
+          pA.y + pA.height,
+          d.x - 10,
+          d.y + 88,
+          false
+        );
+      }
+      if (pB) {
+        this.conduitB = this.track(scene.add.graphics().setDepth(3));
+        this.drawConduit(
+          this.conduitB,
+          pB.x,
+          pB.y + pB.height,
+          d.x - 10,
+          d.y + 132,
+          false
+        );
+      }
+    }
 
-    this.doorSealLeft = this.track(
-      scene.add
-        .circle(d.x - 9, doorCenterY - 18, 7, 0x1e3a46, 0.9)
-        .setStrokeStyle(2, 0x5eead4, 0.45)
-        .setDepth(6)
-    );
-    this.doorSealRight = this.track(
-      scene.add
-        .circle(d.x + 9, doorCenterY + 18, 7, 0x1e3a46, 0.9)
-        .setStrokeStyle(2, 0x5eead4, 0.45)
-        .setDepth(6)
-    );
+    // Resonance Crystal (optional)
+    if (blueprint.crystal) {
+      const c = blueprint.crystal;
+      this.crystalHalo = this.track(
+        scene.add.circle(c.x, c.y - 24, 30, 0x67e8f9, 0.16).setDepth(4)
+      );
+      this.crystalShape = this.track(
+        scene.add
+          .polygon(c.x, c.y - 24, [0, -22, 14, 0, 0, 22, -14, 0], 0x164e63, 0.95)
+          .setStrokeStyle(2, 0x67e8f9, 0.95)
+          .setDepth(5)
+      );
+    }
+
+    // Mechanical Levers
+    for (const lv of blueprint.levers ?? []) {
+      this.track(
+        scene.add
+          .rectangle(lv.x, lv.y - 8, 36, 16, 0x1c2b33)
+          .setStrokeStyle(1.5, 0x456b78, 0.9)
+          .setDepth(4)
+      );
+      const handle = this.track(
+        scene.add
+          .rectangle(lv.x, lv.y - 14, 6, 36, 0x64748b)
+          .setOrigin(0.5, 1)
+          .setAngle(-28)
+          .setStrokeStyle(1, 0x94a3b8, 0.85)
+          .setDepth(5)
+      );
+      const orb = this.track(
+        scene.add
+          .circle(lv.x, lv.y - 50, 7, 0x1e3a46, 0.9)
+          .setStrokeStyle(1.5, 0x5eead4, 0.65)
+          .setDepth(6)
+      );
+      this.levers.push({
+        id: lv.id,
+        x: lv.x,
+        flagId: lv.flagId,
+        handle,
+        orb,
+        activated: false,
+      });
+    }
+
+    // Unlockable Shortcut Walls / Gates / Root Barriers
+    for (const sw of blueprint.shortcutWalls ?? []) {
+      const centerY = sw.y + sw.height / 2;
+      const fill =
+        sw.kind === "gate"
+          ? 0x15222b
+          : sw.kind === "root_barrier"
+            ? 0x1a261f
+            : 0x222933;
+      const stroke =
+        sw.kind === "gate"
+          ? 0x5eead4
+          : sw.kind === "root_barrier"
+            ? 0x4ade80
+            : 0xf59e0b;
+
+      const wallRect = this.track(
+        scene.add
+          .rectangle(sw.x, centerY, sw.width, sw.height, fill, 0.95)
+          .setStrokeStyle(2, stroke, 0.78)
+          .setDepth(5)
+      );
+      scene.physics.add.existing(wallRect, true);
+      solidGroup.add(wallRect);
+      const body = wallRect.body as Phaser.Physics.Arcade.StaticBody;
+
+      const detailGfx = this.track(scene.add.graphics().setDepth(6));
+      if (sw.kind === "gate") {
+        detailGfx.lineStyle(3, 0x67e8f9, 0.48);
+        for (let bx = sw.x - sw.width * 0.28; bx <= sw.x + sw.width * 0.28; bx += 12) {
+          detailGfx.lineBetween(bx, sw.y + 8, bx, sw.y + sw.height - 8);
+        }
+      } else {
+        detailGfx.lineStyle(2, stroke, 0.72);
+        detailGfx.lineBetween(
+          sw.x - sw.width * 0.3,
+          sw.y + 18,
+          sw.x + sw.width * 0.25,
+          centerY - 10
+        );
+        detailGfx.lineBetween(
+          sw.x + sw.width * 0.25,
+          centerY - 10,
+          sw.x - sw.width * 0.2,
+          sw.y + sw.height - 20
+        );
+        detailGfx.lineBetween(
+          sw.x - sw.width * 0.1,
+          centerY + 8,
+          sw.x + sw.width * 0.32,
+          sw.y + sw.height * 0.72
+        );
+      }
+
+      this.shortcutWalls.push({
+        id: sw.id,
+        x: sw.x,
+        flagId: sw.flagId,
+        kind: sw.kind,
+        wallRect,
+        detailGfx,
+        body,
+        isOpen: false,
+      });
+    }
 
     // Checkpoints
     for (const cp of blueprint.checkpoints) {
@@ -204,18 +351,41 @@ export class CoopObjectsView {
       this.secrets.push({ id: sec.id, veil, revealed: false });
     }
 
-    // Room Transitions (Exit, Back, Secret Portals)
+    // Multi-directional Room Transitions (East, West, Shaft Up, Drop Down, Secret)
     for (const t of blueprint.transitions) {
-      const isBack = t.id === "back_portal";
-      const isSecret = t.id.includes("secret");
-      const borderColor = isSecret ? 0x38bdf8 : isBack ? 0x64748b : 0x2dd4bf;
+      const dir = t.direction;
+      const isBack = dir === "west" || t.id === "back_portal";
+      const isVertical = dir === "shaft_up" || dir === "drop_down" || dir === "north" || dir === "south";
+      const isSecret = dir === "secret" || t.id.includes("secret");
+      const borderColor = isSecret
+        ? 0x38bdf8
+        : isVertical
+          ? 0x67e8f9
+          : isBack
+            ? 0x64748b
+            : 0x2dd4bf;
 
       const arch = this.track(
         scene.add
-          .rectangle(t.x, t.y + t.height / 2, t.width, t.height, 0x0b262e, 0.55)
-          .setStrokeStyle(2, borderColor, 0.6)
+          .rectangle(t.x, t.y + t.height / 2, t.width, t.height, 0x0b262e, 0.42)
+          .setStrokeStyle(2, borderColor, 0.58)
           .setDepth(4)
       );
+
+      // Subtle directional chevron indicator
+      if (isVertical) {
+        const dirGfx = this.track(scene.add.graphics().setDepth(5));
+        dirGfx.lineStyle(2.5, borderColor, 0.78);
+        const cy = t.y + t.height * 0.5;
+        const pointUp = dir === "shaft_up" || dir === "north";
+        const dy = pointUp ? -10 : 10;
+        dirGfx.beginPath();
+        dirGfx.moveTo(t.x - 14, cy - dy * 0.5);
+        dirGfx.lineTo(t.x, cy + dy);
+        dirGfx.lineTo(t.x + 14, cy - dy * 0.5);
+        dirGfx.strokePath();
+      }
+
       const lanternLeft = this.track(
         scene.add
           .circle(t.x - t.width / 2 - 8, t.y + 22, 5.5, 0x1e3a46, 0.8)
@@ -231,7 +401,10 @@ export class CoopObjectsView {
 
       this.transitions.push({
         id: t.id,
+        x: t.x,
         requiresDoor: t.requiresDoor,
+        requiredFlag: t.requiredFlag,
+        direction: t.direction,
         arch,
         lanternLeft,
         lanternRight,
@@ -240,68 +413,131 @@ export class CoopObjectsView {
   }
 
   applySnapshot(snapshot: WorldSnapshot, listenerX?: number): void {
-    const refX = listenerX ?? this.blueprint.door.x;
-    const [pA, pB] = this.blueprint.plates;
+    const defaultRefX =
+      this.blueprint.door?.x ??
+      this.blueprint.levers?.[0]?.x ??
+      this.blueprint.worldWidth * 0.5;
+    const refX = listenerX ?? defaultRefX;
+
+    // Optional plates + sealed door
+    const pA = this.blueprint.plates[0] ?? null;
+    const pB = this.blueprint.plates[1] ?? null;
     const activeA = snapshot.plates.plateA || snapshot.doorOpen;
     const activeB = snapshot.plates.plateB || snapshot.doorOpen;
 
-    if (activeA !== this.prevPlateA) {
-      this.prevPlateA = activeA;
-      GameSoundEffects.playPlateToggle(activeA, pA.x, refX);
-    }
-    if (activeB !== this.prevPlateB) {
-      this.prevPlateB = activeB;
-      GameSoundEffects.playPlateToggle(activeB, pB.x, refX);
-    }
-
-    this.plateABox.setFillStyle(activeA ? 0x5eead4 : 0x162a33);
-    this.plateAGlow.setAlpha(activeA ? 0.45 : 0.14);
-
-    this.plateBBox.setFillStyle(activeB ? 0x5eead4 : 0x162a33);
-    this.plateBGlow.setAlpha(activeB ? 0.45 : 0.14);
-
-    this.drawConduit(
-      this.conduitA,
-      pA.x,
-      pA.y + pA.height,
-      this.blueprint.door.x - 10,
-      this.blueprint.door.y + 88,
-      activeA
-    );
-    this.drawConduit(
-      this.conduitB,
-      pB.x,
-      pB.y + pB.height,
-      this.blueprint.door.x - 10,
-      this.blueprint.door.y + 132,
-      activeB
-    );
-
-    this.doorSealLeft.setFillStyle(activeA ? 0x67e8f9 : 0x1e3a46, 1);
-    this.doorSealRight.setFillStyle(activeB ? 0x5eead4 : 0x1e3a46, 1);
-
-    if (snapshot.crystalActive) {
-      this.crystalShape.setFillStyle(0x164e63, 0.95);
-      this.crystalShape.setStrokeStyle(2, 0x67e8f9, 0.95);
-      this.crystalHalo.setAlpha(0.2);
-    } else {
-      this.crystalShape.setFillStyle(0x0f172a, 0.7);
-      this.crystalShape.setStrokeStyle(1.5, 0x475569, 0.7);
-      this.crystalHalo.setAlpha(0.04);
+    if (pA && this.plateABox && this.plateAGlow) {
+      if (activeA !== this.prevPlateA) {
+        this.prevPlateA = activeA;
+        GameSoundEffects.playPlateToggle(activeA, pA.x, refX);
+      }
+      this.plateABox.setFillStyle(activeA ? 0x5eead4 : 0x162a33);
+      this.plateAGlow.setAlpha(activeA ? 0.45 : 0.14);
+      if (this.conduitA && this.blueprint.door) {
+        this.drawConduit(
+          this.conduitA,
+          pA.x,
+          pA.y + pA.height,
+          this.blueprint.door.x - 10,
+          this.blueprint.door.y + 88,
+          activeA
+        );
+      }
     }
 
-    if (snapshot.doorOpen && !this.isDoorOpen) {
+    if (pB && this.plateBBox && this.plateBGlow) {
+      if (activeB !== this.prevPlateB) {
+        this.prevPlateB = activeB;
+        GameSoundEffects.playPlateToggle(activeB, pB.x, refX);
+      }
+      this.plateBBox.setFillStyle(activeB ? 0x5eead4 : 0x162a33);
+      this.plateBGlow.setAlpha(activeB ? 0.45 : 0.14);
+      if (this.conduitB && this.blueprint.door) {
+        this.drawConduit(
+          this.conduitB,
+          pB.x,
+          pB.y + pB.height,
+          this.blueprint.door.x - 10,
+          this.blueprint.door.y + 132,
+          activeB
+        );
+      }
+    }
+
+    if (this.doorSealLeft && this.doorSealRight) {
+      this.doorSealLeft.setFillStyle(activeA ? 0x67e8f9 : 0x1e3a46, 1);
+      this.doorSealRight.setFillStyle(activeB ? 0x5eead4 : 0x1e3a46, 1);
+    }
+
+    if (this.crystalShape && this.crystalHalo) {
+      if (snapshot.crystalActive) {
+        this.crystalShape.setFillStyle(0x164e63, 0.95);
+        this.crystalShape.setStrokeStyle(2, 0x67e8f9, 0.95);
+        this.crystalHalo.setAlpha(0.2);
+      } else {
+        this.crystalShape.setFillStyle(0x0f172a, 0.7);
+        this.crystalShape.setStrokeStyle(1.5, 0x475569, 0.7);
+        this.crystalHalo.setAlpha(0.04);
+      }
+    }
+
+    if (this.blueprint.door && this.doorRect && this.doorBody && snapshot.doorOpen && !this.isDoorOpen) {
       this.isDoorOpen = true;
       this.doorBody.enable = false;
       this.doorRect.setStrokeStyle(2.5, 0x67e8f9, 1);
       GameSoundEffects.playDoorOpen(this.blueprint.door.x, refX);
+      const targets: Phaser.GameObjects.GameObject[] = [this.doorRect];
+      if (this.doorSealLeft) targets.push(this.doorSealLeft);
+      if (this.doorSealRight) targets.push(this.doorSealRight);
       this.scene.tweens.add({
-        targets: [this.doorRect, this.doorSealLeft, this.doorSealRight],
+        targets,
         y: `-=${Math.abs(this.doorRect.y - this.doorOpenY)}`,
         alpha: 0.3,
         duration: 520,
         ease: "Cubic.easeOut",
       });
+    }
+
+    // Mechanical levers synced with persistent world state
+    for (const lv of this.levers) {
+      const isActivated = hasWorldFlag(snapshot, lv.flagId);
+      if (isActivated && !lv.activated) {
+        lv.activated = true;
+        lv.orb.setFillStyle(0x5eead4, 1);
+        GameSoundEffects.playPlateToggle(true, lv.x, refX);
+        this.scene.tweens.add({
+          targets: lv.handle,
+          angle: 28,
+          duration: 240,
+          ease: "Back.easeOut",
+        });
+      }
+    }
+
+    // Unlockable shortcut walls & gates synced with persistent world state
+    for (const sw of this.shortcutWalls) {
+      const shouldBeOpen = hasWorldFlag(snapshot, sw.flagId);
+      if (shouldBeOpen && !sw.isOpen) {
+        sw.isOpen = true;
+        sw.body.enable = false;
+        GameSoundEffects.playDoorOpen(sw.x, refX);
+        if (sw.kind === "gate") {
+          this.scene.tweens.add({
+            targets: [sw.wallRect, sw.detailGfx],
+            y: "-=150",
+            alpha: 0.18,
+            duration: 460,
+            ease: "Cubic.easeOut",
+          });
+        } else {
+          this.scene.tweens.add({
+            targets: [sw.wallRect, sw.detailGfx],
+            alpha: 0.12,
+            scaleY: 0.25,
+            duration: 380,
+            ease: "Quad.easeOut",
+          });
+        }
+      }
     }
 
     for (const cp of this.checkpoints) {
@@ -327,19 +563,34 @@ export class CoopObjectsView {
     ).length;
 
     for (const tr of this.transitions) {
+      const unlocked =
+        (!tr.requiresDoor || snapshot.doorOpen) &&
+        (!tr.requiredFlag || hasWorldFlag(snapshot, tr.requiredFlag));
+      const strokeColor =
+        tr.direction === "secret"
+          ? 0x38bdf8
+          : tr.direction === "shaft_up" || tr.direction === "drop_down"
+            ? 0x67e8f9
+            : 0x5eead4;
+
       if (tr.id === "exit_portal") {
         tr.lanternLeft.setFillStyle(atGateCount >= 1 ? 0x67e8f9 : 0x1e3a46, 1);
         tr.lanternRight.setFillStyle(atGateCount >= 2 ? 0x5eead4 : 0x1e3a46, 1);
-        tr.arch.setStrokeStyle(
-          snapshot.doorOpen ? 2.5 : 1.5,
-          snapshot.doorOpen ? 0x5eead4 : 0x334155,
-          snapshot.doorOpen ? 0.9 : 0.55
-        );
+      } else {
+        tr.lanternLeft.setFillStyle(unlocked ? strokeColor : 0x1e3a46, 0.85);
+        tr.lanternRight.setFillStyle(atGateCount >= 1 && unlocked ? 0x67e8f9 : 0x1e3a46, 0.85);
       }
+
+      tr.arch.setStrokeStyle(
+        unlocked ? 2.5 : 1.5,
+        unlocked ? strokeColor : 0x334155,
+        unlocked ? 0.88 : 0.45
+      );
     }
   }
 
   playCrystalPulse(listenerX?: number): void {
+    if (!this.crystalShape) return;
     GameSoundEffects.playCrystalPulse(
       this.crystalShape.x,
       listenerX ?? this.crystalShape.x
@@ -367,6 +618,8 @@ export class CoopObjectsView {
       obj.destroy();
     }
     this.ownedObjects.length = 0;
+    this.levers.length = 0;
+    this.shortcutWalls.length = 0;
     this.transitions.length = 0;
     this.checkpoints.length = 0;
     this.secrets.length = 0;

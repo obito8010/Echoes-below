@@ -393,8 +393,12 @@ export class AtmosphericSystem {
       ...bp.hazards.map((h) => ({ x: h.x - 16, y: h.y - 30, width: h.width + 32, height: h.height + 40 })),
       ...bp.plates.map((p) => ({ x: p.x - 65, y: p.y - 30, width: 130, height: 60 })),
       ...bp.metalZones.map((m) => ({ x: m.x - 16, y: m.y - 24, width: m.width + 32, height: m.height + 30 })),
-      { x: bp.door.x - 45, y: bp.door.y, width: 90, height: bp.door.height + 20 },
-      { x: bp.crystal.x - 50, y: bp.crystal.y - 60, width: 100, height: 70 },
+      ...(bp.door
+        ? [{ x: bp.door.x - 45, y: bp.door.y, width: 90, height: bp.door.height + 20 }]
+        : []),
+      ...(bp.crystal
+        ? [{ x: bp.crystal.x - 50, y: bp.crystal.y - 60, width: 100, height: 70 }]
+        : []),
     ];
 
     const isClearSpot = (x: number, y: number): boolean =>
@@ -589,11 +593,13 @@ export class AtmosphericSystem {
         .setBlendMode(Phaser.BlendModes.ADD)
         .setDepth(8)
     );
-    this.crystalLight = this.track(
-      this.scene.add
-        .circle(bp.crystal.x, bp.crystal.y - 24, 96, accent, 0.1)
-        .setBlendMode(Phaser.BlendModes.ADD)
-        .setDepth(4)
-    );
+    if (bp.crystal) {
+      this.crystalLight = this.track(
+        this.scene.add
+          .circle(bp.crystal.x, bp.crystal.y - 24, 96, accent, 0.1)
+          .setBlendMode(Phaser.BlendModes.ADD)
+          .setDepth(4)
+      );
+    }
   }
 }
