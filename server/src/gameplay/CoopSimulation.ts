@@ -653,13 +653,13 @@ export class CoopSimulation {
     // 6. Environmental Hazards
     this.updateHazards(hurtPlayers);
 
-    // 7. Final room completion check (Room 10 altar) & Multi-way Transitions
+    // 7. Final demo completion check (Room 11 Horizon Summit Overlook) & Multi-way Transitions
     const exitTransition = this.room.transitions.find((t) => t.id === "exit_portal");
-    if (this.room.order === 10 && this.doorOpen) {
-      const bothAtAltar = this.players.every(
-        (p) => p.connected && Math.abs(p.x - 2080) <= 95 && Math.abs(p.y - 760) <= 75
+    if (this.room.order === 11) {
+      const bothAtHorizon = this.players.every(
+        (p) => p.connected && Math.abs(p.x - 2240) <= 130 && Math.abs(p.y - 560) <= 95
       );
-      if (bothAtAltar) {
+      if (bothAtHorizon) {
         this.expeditionComplete = true;
       }
     }

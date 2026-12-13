@@ -330,6 +330,76 @@ export class RoomManager {
         canopyGfx.fillTriangle(lx - 45, 0, lx + 45, 0, lx + 120, 760);
       }
       owned.push(canopyGfx);
+    } else if (blueprint.regionId === "broken_chasm") {
+      const chasmGfx = this.scene.add.graphics().setDepth(-8);
+      for (const cx of [640, 895, 1185, 1435]) {
+        chasmGfx.lineStyle(3, 0x334155, 0.65);
+        chasmGfx.lineBetween(cx, 0, cx, 780);
+        chasmGfx.fillStyle(0x38bdf8, 0.14);
+        chasmGfx.fillCircle(cx, 440, 7);
+      }
+      chasmGfx.fillStyle(0x0b2533, 0.25);
+      chasmGfx.fillRect(620, 880, 840, 240);
+      owned.push(chasmGfx);
+    } else if (blueprint.regionId === "glowbug_nest") {
+      const nestGfx = this.scene.add.graphics().setDepth(-8);
+      for (const mx of [440, 820, 1210, 1620]) {
+        nestGfx.fillStyle(0x164e63, 0.45);
+        nestGfx.fillEllipse(mx, 480, 130, 38);
+        nestGfx.lineStyle(2, 0x7dd3fc, 0.35);
+        nestGfx.strokeEllipse(mx, 480, 130, 38);
+        nestGfx.fillStyle(0x0c3442, 0.6);
+        nestGfx.fillRect(mx - 10, 495, 20, 265);
+      }
+      owned.push(nestGfx);
+    } else if (blueprint.regionId === "listener_territory") {
+      const pipeGfx = this.scene.add.graphics().setDepth(-8);
+      for (const px of [440, 885, 1340, 1780]) {
+        pipeGfx.fillStyle(0x1e293b, 0.62);
+        pipeGfx.fillRect(px - 14, 0, 28, 760);
+        pipeGfx.lineStyle(1.5, 0x475569, 0.55);
+        pipeGfx.strokeRect(px - 14, 0, 28, 760);
+      }
+      pipeGfx.fillStyle(0x67e8f9, 0.08);
+      pipeGfx.fillRect(838, 499, 94, 36);
+      owned.push(pipeGfx);
+    } else if (blueprint.regionId === "flooded_chamber") {
+      const gearGfx = this.scene.add.graphics().setDepth(-8);
+      for (const gx of [780, 1240, 1620]) {
+        gearGfx.lineStyle(3, 0x2a546b, 0.45);
+        gearGfx.strokeCircle(gx, 690, 84);
+        gearGfx.strokeCircle(gx, 690, 42);
+      }
+      owned.push(gearGfx);
+    } else if (blueprint.regionId === "forgotten_shrine") {
+      const shrineGfx = this.scene.add.graphics().setDepth(-8);
+      for (const sx of [560, 1120, 1620, 2240]) {
+        shrineGfx.fillStyle(0x0f252b, 0.72);
+        shrineGfx.fillRect(sx - 34, 180, 68, 580);
+        shrineGfx.lineStyle(2, 0x5eead4, 0.3);
+        shrineGfx.strokeRect(sx - 34, 180, 68, 580);
+        shrineGfx.strokeCircle(sx, 360, 18);
+      }
+      owned.push(shrineGfx);
+    } else if (blueprint.regionId === "last_crossing") {
+      const gateGfx = this.scene.add.graphics().setDepth(-8);
+      gateGfx.lineStyle(4, 0x3b677f, 0.55);
+      gateGfx.strokeRoundedRect(1890, 230, 260, 530, { tl: 120, tr: 120, bl: 0, br: 0 });
+      gateGfx.lineStyle(2, 0x67e8f9, 0.35);
+      gateGfx.strokeRoundedRect(1915, 255, 210, 505, { tl: 96, tr: 96, bl: 0, br: 0 });
+      owned.push(gateGfx);
+    } else if (blueprint.regionId === "other_world") {
+      const horizonGfx = this.scene.add.graphics().setDepth(-10).setScrollFactor(0.3, 0.7);
+      // Distant colossal monolith silhouette & glowing pale spires
+      horizonGfx.fillStyle(0x091b26, 0.78);
+      horizonGfx.fillTriangle(1240, 880, 1460, 130, 1680, 880);
+      horizonGfx.fillStyle(0x99f6e4, 0.08);
+      horizonGfx.fillCircle(1460, 260, 210);
+      for (const fx of [420, 760, 1080, 1380, 1840]) {
+        horizonGfx.fillStyle(0x163845, 0.6);
+        horizonGfx.fillRoundedRect(fx, 260 + (fx % 120), 92, 34, 8);
+      }
+      owned.push(horizonGfx);
     }
 
     const stone = this.scene.add.graphics().setDepth(2);

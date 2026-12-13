@@ -561,7 +561,9 @@ export class GameScene extends Phaser.Scene {
         this.wasExpeditionComplete = true;
         GameSoundEffects.playExpeditionComplete();
       }
-      this.showBanner("Heart Below Reached! All 10 Locations Explored.");
+      this.showBanner(
+        "The Other World Reached — Demo Journey Complete! Explore freely or return to Menu."
+      );
     }
   }
 
@@ -1092,6 +1094,23 @@ export class GameScene extends Phaser.Scene {
       t: { x: number; y: number; width: number; height: number }
     ) => Math.abs(sx - t.x) <= t.width * 0.65 && sy >= t.y && sy <= t.y + t.height + 24;
 
+    const demoSummitComplete =
+      bp.order === 11 &&
+      Math.abs(s1.x - 2240) <= 130 &&
+      Math.abs(s1.y - 560) <= 95 &&
+      Math.abs(s2.x - 2240) <= 130 &&
+      Math.abs(s2.y - 560) <= 95;
+
+    if (demoSummitComplete) {
+      if (!this.wasExpeditionComplete) {
+        this.wasExpeditionComplete = true;
+        GameSoundEffects.playExpeditionComplete();
+      }
+      this.showBanner(
+        "The Other World Reached — Demo Journey Complete! Explore freely or return to Menu."
+      );
+    }
+
     const dummySnap: WorldSnapshot = {
       serverTime: Date.now(),
       roomId: bp.roomId,
@@ -1172,7 +1191,7 @@ export class GameScene extends Phaser.Scene {
       },
       enemies: [],
       listener: null,
-      expeditionComplete: false,
+      expeditionComplete: demoSummitComplete,
     };
 
     this.latestWorldSnapshot = dummySnap;

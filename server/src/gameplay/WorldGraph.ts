@@ -88,7 +88,7 @@ export const WORLD_REGION_GRAPH: Record<WorldRegionId, WorldRegionMeta> = {
     gridY: 2,
     cols: 2,
     rows: 2,
-    connectedRegionIds: ["forgotten_passage", "glowbug_nest", "listener_territory"],
+    connectedRegionIds: ["overgrowth", "glowbug_nest", "listener_territory"],
   },
   glowbug_nest: {
     regionId: "glowbug_nest",
@@ -100,7 +100,7 @@ export const WORLD_REGION_GRAPH: Record<WorldRegionId, WorldRegionMeta> = {
     gridY: 1,
     cols: 2,
     rows: 1,
-    connectedRegionIds: ["overgrowth", "broken_chasm"],
+    connectedRegionIds: ["broken_chasm", "listener_territory"],
   },
   listener_territory: {
     regionId: "listener_territory",
@@ -112,7 +112,7 @@ export const WORLD_REGION_GRAPH: Record<WorldRegionId, WorldRegionMeta> = {
     gridY: 3,
     cols: 2,
     rows: 1,
-    connectedRegionIds: ["broken_chasm", "flooded_chamber", "forgotten_shrine"],
+    connectedRegionIds: ["broken_chasm", "glowbug_nest", "flooded_chamber", "forgotten_shrine"],
   },
   flooded_chamber: {
     regionId: "flooded_chamber",
@@ -155,7 +155,7 @@ export const WORLD_REGION_GRAPH: Record<WorldRegionId, WorldRegionMeta> = {
     roomId: "room_11",
     order: 11,
     title: "11 • THE OTHER WORLD",
-    isShelter: false,
+    isShelter: true,
     gridX: 15,
     gridY: 2,
     cols: 3,

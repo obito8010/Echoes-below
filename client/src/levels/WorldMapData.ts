@@ -101,7 +101,7 @@ export const WORLD_MAP_REGIONS: Record<WorldRegionId, WorldMapRegionNode> = {
     gridY: 2,
     cols: 2,
     rows: 2,
-    connectedRegionIds: ["forgotten_passage", "glowbug_nest", "listener_territory"],
+    connectedRegionIds: ["overgrowth", "glowbug_nest", "listener_territory"],
   },
   glowbug_nest: {
     regionId: "glowbug_nest",
@@ -114,7 +114,7 @@ export const WORLD_MAP_REGIONS: Record<WorldRegionId, WorldMapRegionNode> = {
     gridY: 1,
     cols: 2,
     rows: 1,
-    connectedRegionIds: ["overgrowth", "broken_chasm"],
+    connectedRegionIds: ["broken_chasm", "listener_territory"],
   },
   listener_territory: {
     regionId: "listener_territory",
@@ -127,7 +127,7 @@ export const WORLD_MAP_REGIONS: Record<WorldRegionId, WorldMapRegionNode> = {
     gridY: 3,
     cols: 2,
     rows: 1,
-    connectedRegionIds: ["broken_chasm", "flooded_chamber", "forgotten_shrine"],
+    connectedRegionIds: ["broken_chasm", "glowbug_nest", "flooded_chamber", "forgotten_shrine"],
   },
   flooded_chamber: {
     regionId: "flooded_chamber",
@@ -174,7 +174,7 @@ export const WORLD_MAP_REGIONS: Record<WorldRegionId, WorldMapRegionNode> = {
     order: 11,
     title: "11 • THE OTHER WORLD",
     shortTitle: "The Other World",
-    isShelter: false,
+    isShelter: true,
     gridX: 15,
     gridY: 2,
     cols: 3,
@@ -195,4 +195,12 @@ export const WORLD_MAP_EDGES: WorldMapEdge[] = [
     label: "Canopy Secret Route",
   },
   { from: "overgrowth", to: "broken_chasm", requiredFlag: "lever_overgrowth_east", label: "Root Sluice Gate" },
+  { from: "broken_chasm", to: "glowbug_nest", label: "Suspended Chain Shaft" },
+  { from: "broken_chasm", to: "listener_territory", requiredFlag: "lever_chasm_east", label: "Chasm Bridge Gate" },
+  { from: "glowbug_nest", to: "listener_territory", requiredFlag: "lever_nest_east", label: "Canopy Descent" },
+  { from: "listener_territory", to: "flooded_chamber", label: "Flooded Conduit Drop" },
+  { from: "listener_territory", to: "forgotten_shrine", requiredFlag: "shortcut_shrine_to_territory", label: "Shrine Upper Shortcut" },
+  { from: "flooded_chamber", to: "forgotten_shrine", requiredFlag: "lever_flooded_east", label: "Sluice Pump Bulkhead" },
+  { from: "forgotten_shrine", to: "last_crossing", label: "Twin Seal Sanctuary Gate" },
+  { from: "last_crossing", to: "other_world", label: "The Great Threshold" },
 ];
