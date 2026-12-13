@@ -105,7 +105,12 @@ export class CharacterAnimator {
       this.secondaryMotion?.applyImpulse(-150 * snapshot.soundImpulse);
     }
 
-    this.sprite.setFlipX(snapshot.visualFacing < 0);
+    if (state === "attack_left" || state === "attack_right") {
+      // Uploaded directional slash frames already face their respective direction
+      this.sprite.setFlipX(false);
+    } else {
+      this.sprite.setFlipX(snapshot.visualFacing < 0);
+    }
 
     const anchor = this.manifest.poseAnchors[state];
     if (this.eyeSprite) {

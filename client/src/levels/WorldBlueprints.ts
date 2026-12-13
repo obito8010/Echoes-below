@@ -107,7 +107,7 @@ export const WORLD_BLUEPRINTS: Record<string, RoomBlueprint> = {
     roomId: "room_02",
     regionId: "shelter",
     order: 2,
-    title: "02 • THE SHELTER",
+    title: "02 • THE ROOTBOUND SANCTUARY",
     worldWidth: 2400,
     worldHeight: 1120,
     pitThresholdY: 1100,
@@ -122,30 +122,39 @@ export const WORLD_BLUEPRINTS: Record<string, RoomBlueprint> = {
     colliders: [
       { left: 0, top: 120, width: 52, height: 640, cracked: true },
       { left: 2348, top: 120, width: 52, height: 640, cracked: true },
+      // Ancient heartwood divider column above the eastern gate
       { left: 1632, top: 120, width: 48, height: 420, cracked: true },
-      // West entrance platform, Drop-Down Pit walls (gap 340..460), and safe catch floor inside south_drop_shaft
+      // Zone 1 Entrance & Zone 6 Drop-Down Shaft + Lower Cistern Basin
       { left: 0, top: 760, width: 340, height: 360, mossyTop: true, cracked: false },
       { left: 340, top: 1055, width: 120, height: 65, mossyTop: false, cracked: true },
-      { left: 460, top: 760, width: 1940, height: 360, mossyTop: true, cracked: false },
-      // Upper maintenance loft split cleanly around ladder hatch (625..697) & hidden vent shelf
-      { left: 185, top: 540, width: 440, height: 32, mossyTop: false, cracked: true },
-      { left: 697, top: 540, width: 213, height: 32, mossyTop: false, cracked: true },
+      { left: 460, top: 806, width: 26, height: 314, mossyTop: false, cracked: true },
+      { left: 460, top: 852, width: 175, height: 268, mossyTop: false, cracked: false },
+      { left: 604, top: 806, width: 32, height: 314, mossyTop: false, cracked: true },
+      // Main Sanctuary Hearth, Root Workshop & Forgotten Exit Floor
+      { left: 635, top: 760, width: 1765, height: 360, mossyTop: true, cracked: false },
+      // Zone 4 Old Dormitory & Zone 3 Upper Root Canopy (split cleanly around climbing root 625..697)
+      { left: 185, top: 540, width: 440, height: 30, mossyTop: true, cracked: true },
+      { left: 697, top: 540, width: 225, height: 30, mossyTop: true, cracked: false },
+      // Upper Root Canopy curved branch bridges inside the Sanctuary dome
+      { left: 1015, top: 482, width: 185, height: 26, mossyTop: true, cracked: false },
+      { left: 1295, top: 438, width: 215, height: 26, mossyTop: true, cracked: false },
       { left: 498, top: 240, width: 44, height: 180, cracked: true },
-      // Ruined crawl-duct lintel guarding upper vent cache (36px crawl gap: y 504..540)
+      // Old Dormitory crawl-duct lintel guarding upper alcove cache (36px crawl gap: y 504..540)
       { left: 330, top: 420, width: 86, height: 84, cracked: true },
-      // Stepping stone up from west floor toward upper cache
-      { left: 130, top: 650, width: 115, height: 28, cracked: true },
-      // East balcony & approach step connecting back into The Overgrowth canopy loop
-      { left: 1920, top: 620, width: 110, height: 28, cracked: true },
-      { left: 2040, top: 495, width: 308, height: 34, mossyTop: true, cracked: true },
+      // Carved root step from West Entrance toward Dormitory ledge
+      { left: 130, top: 650, width: 115, height: 26, mossyTop: true, cracked: false },
+      // East Root Balcony & Canopy Loop Archway back into The Overgrowth
+      { left: 1920, top: 620, width: 115, height: 26, mossyTop: true, cracked: false },
+      { left: 2040, top: 495, width: 308, height: 32, mossyTop: true, cracked: true },
     ],
     climbZones: [{ x: 640, y: 508, width: 42, height: 252 }],
-    waterZones: [],
+    waterZones: [{ x: 476, y: 782, width: 144, height: 70 }],
     metalZones: [],
     hideZones: [],
     plates: [],
     door: null,
     crystal: null,
+    trainingTarget: { id: "r2_training_dummy", x: 1265, y: 760 },
     levers: [
       { id: "r2_east_lever", x: 1480, y: 760, flagId: "lever_shelter_east" },
     ],

@@ -1,4 +1,9 @@
 import {
+  computeEchoClawHitbox,
+  rectsOverlap,
+  type EchoClawDirection,
+} from "./EchoClawCombat.js";
+import {
   ListenerAI,
   type SoundKind,
   type SyncedListenerSnapshot,
@@ -17,6 +22,7 @@ export type SyncedAnimState =
   | "running"
   | "jump_anticipation"
   | "jump_takeoff"
+  | "double_jump_flip"
   | "rising"
   | "falling"
   | "landing_light"
@@ -26,7 +32,17 @@ export type SyncedAnimState =
   | "swimming"
   | "hurt"
   | "interaction"
-  | "sleeping";
+  | "sleeping"
+  | "attack_left"
+  | "attack_right"
+  | "attack_up"
+  | "attack_down"
+  | "idle_stretch"
+  | "idle_yawn"
+  | "idle_confused"
+  | "head_pat"
+  | "head_pat_react"
+  | "worried_idle";
 
 export type ClientPlayerSyncPayload = {
   x: number;
@@ -126,7 +142,44 @@ export type WorldSnapshot = {
   worldState: PersistentWorldStateSnapshot;
   enemies: SyncedEnemyState[];
   listener: SyncedListenerSnapshot | null;
+  sharedHealth: {
+    currentHalfHearts: number;
+    maxHalfHearts: number;
+    invulnerable: boolean;
+  };
+  echoMeter: {
+    current: number;
+    max: number;
+    echoThreadUnlocked: boolean;
+  };
+  trainingTarget: {
+    id: string;
+    x: number;
+    y: number;
+    hits: number;
+    lastHitTime: number;
+  } | null;
   expeditionComplete: boolean;
+};
+
+export type EchoClawHitResult = {
+  targetId: string;
+  kind: "training_target" | "sentinel" | "shortcut";
+  x: number;
+  y: number;
+};
+
+export type EchoClawAttackResult = {
+  accepted: boolean;
+  reason?: string;
+  swingId?: number;
+  bySessionId?: string;
+  characterId?: "character_a" | "character_b";
+  direction?: EchoClawDirection;
+  x?: number;
+  y?: number;
+  hits?: EchoClawHitResult[];
+  shortcutOpenedNotice?: string;
 };
 
 type PersistentRoomMemory = {
@@ -142,6 +195,7 @@ const VALID_ANIM_STATES = new Set<string>([
   "running",
   "jump_anticipation",
   "jump_takeoff",
+  "double_jump_flip",
   "rising",
   "falling",
   "landing_light",
@@ -152,7 +206,20 @@ const VALID_ANIM_STATES = new Set<string>([
   "hurt",
   "interaction",
   "sleeping",
+  "attack_left",
+  "attack_right",
+  "attack_up",
+  "attack_down",
+  "idle_stretch",
+  "idle_yawn",
+  "idle_confused",
+  "head_pat",
+  "head_pat_react",
+  "worried_idle",
 ]);
+
+const MAX_SHARED_HALF_HEARTS = 10; // 5 full hearts
+const MAX_ECHO_METER = 100;
 
 /**
  * Reusable authoritative server simulation supporting all 10 connected rooms,
@@ -180,8 +247,26 @@ export class CoopSimulation {
   private hurtCooldownBySlot: Record<1 | 2, number> = { 1: 0, 2: 0 };
   private stepSoundCooldownBySlot: Record<1 | 2, number> = { 1: 0, 2: 0 };
   private pebbleCooldownBySlot: Record<1 | 2, number> = { 1: 0, 2: 0 };
+  private attackCooldownBySlot: Record<1 | 2, number> = { 1: 0, 2: 0 };
   private pendingSoundWaves: SoundWaveBroadcast[] = [];
   private readonly roomMemory = new Map<string, PersistentRoomMemory>();
+
+  // Shared Stage 4 combat, team health (5 hearts = 10 half-hearts), and Echo meter state
+  private sharedHalfHearts = MAX_SHARED_HALF_HEARTS;
+  private devInvulnerable = false;
+  private echoMeter = 0;
+  private readonly echoThreadUnlocked = false;
+  private lastActivatedCheckpointTarget: {
+    roomId: string;
+    checkpointId: string;
+    spawnA: { x: number; y: number };
+    spawnB: { x: number; y: number };
+  } | null = null;
+  private trainingTargetHits = 0;
+  private lastTrainingTargetHitTime = 0;
+  private attackSwingSeq = 0;
+  private readonly hitSwingsByTarget = new Map<string, number>();
+  private pendingTeamRestoreNotice: string | null = null;
 
   // Persistent interconnected world-state across all visited regions
   private readonly discoveredRegions = new Set<string>();
@@ -382,6 +467,161 @@ export class CoopSimulation {
     };
   }
 
+  setDevInvulnerable(enabled: boolean): void {
+    this.devInvulnerable = Boolean(enabled);
+  }
+
+  handleEchoThreadAttempt(): { accepted: false; reason: string } {
+    return {
+      accepted: false,
+      reason: this.echoThreadUnlocked
+        ? "Echo Thread requires full resonance."
+        : "Echo Thread is locked until a future mini-boss awakening.",
+    };
+  }
+
+  handleEchoClawAttack(
+    sessionId: string,
+    rawDirection?: unknown
+  ): EchoClawAttackResult {
+    const player = this.players.find((p) => p.sessionId === sessionId);
+    if (!player || !player.connected) {
+      return { accepted: false, reason: "Player not connected." };
+    }
+    if (this.attackCooldownBySlot[player.slot] > 0) {
+      return { accepted: false, reason: "Recovering from claw slash." };
+    }
+
+    const direction: EchoClawDirection =
+      rawDirection === "left" ||
+      rawDirection === "right" ||
+      rawDirection === "up" ||
+      rawDirection === "down"
+        ? rawDirection
+        : player.facing < 0
+        ? "left"
+        : "right";
+
+    this.attackCooldownBySlot[player.slot] = 260;
+    this.attackSwingSeq += 1;
+    const swingId = this.attackSwingSeq;
+    const hitbox = computeEchoClawHitbox(
+      player.x,
+      player.y,
+      direction,
+      player.facing
+    );
+    const hits: EchoClawHitResult[] = [];
+    let shortcutOpenedNotice: string | undefined;
+
+    // 1. Check Shelter Combat Training Target (never friendly fire, never self hit)
+    const dummy = this.room.trainingTarget;
+    if (dummy && this.hitSwingsByTarget.get(dummy.id) !== swingId) {
+      const dummyBox = {
+        left: dummy.x - 28,
+        top: dummy.y - 74,
+        width: 56,
+        height: 74,
+      };
+      if (rectsOverlap(hitbox, dummyBox)) {
+        this.hitSwingsByTarget.set(dummy.id, swingId);
+        this.trainingTargetHits += 1;
+        this.lastTrainingTargetHitTime = Date.now();
+        this.echoMeter = Math.min(MAX_ECHO_METER, this.echoMeter + 12);
+        hits.push({
+          targetId: dummy.id,
+          kind: "training_target",
+          x: dummy.x,
+          y: dummy.y - 36,
+        });
+      }
+    }
+
+    // 2. Check Sentinels (stuns briefly + fills Echo Meter once per swing per sentinel)
+    for (const enemy of this.enemies) {
+      if (this.hitSwingsByTarget.get(enemy.id) === swingId) {
+        continue;
+      }
+      const enemyBox = {
+        left: enemy.x - 28,
+        top: enemy.y - 54,
+        width: 56,
+        height: 54,
+      };
+      if (rectsOverlap(hitbox, enemyBox)) {
+        this.hitSwingsByTarget.set(enemy.id, swingId);
+        enemy.mode = "stunned";
+        enemy.stunRemainingMs = Math.max(enemy.stunRemainingMs, 1800);
+        enemy.vx = 0;
+        this.echoMeter = Math.min(MAX_ECHO_METER, this.echoMeter + 18);
+        hits.push({
+          targetId: enemy.id,
+          kind: "sentinel",
+          x: enemy.x,
+          y: enemy.y - 26,
+        });
+      }
+    }
+
+    // 3. Breakable shortcut walls & root barriers (respects one-way side lock!)
+    for (const wall of this.room.shortcutWalls) {
+      if (
+        wall.kind === "gate" ||
+        wall.interactRadius <= 0 ||
+        this.hasWorldFlag(wall.flagId) ||
+        this.hitSwingsByTarget.get(wall.id) === swingId
+      ) {
+        continue;
+      }
+      const wallBox = {
+        left: wall.x - wall.width / 2,
+        top: wall.y,
+        width: wall.width,
+        height: wall.height,
+      };
+      if (!rectsOverlap(hitbox, wallBox)) {
+        continue;
+      }
+      const sideOk =
+        wall.openFromSide === "any" ||
+        (wall.openFromSide === "right" && player.x >= wall.x + 4) ||
+        (wall.openFromSide === "left" && player.x <= wall.x - 4) ||
+        (wall.openFromSide === "above" && player.y <= wall.y + wall.height * 0.5) ||
+        (wall.openFromSide === "below" && player.y >= wall.y + wall.height * 0.5);
+      if (sideOk) {
+        this.hitSwingsByTarget.set(wall.id, swingId);
+        this.openedShortcuts.add(wall.flagId);
+        this.unlockedPassages.add(wall.flagId);
+        this.worldChanges.add(`shortcut:${wall.flagId}`);
+        shortcutOpenedNotice = wall.notice;
+        hits.push({
+          targetId: wall.id,
+          kind: "shortcut",
+          x: wall.x,
+          y: wall.y + wall.height * 0.5,
+        });
+      }
+    }
+
+    if (direction === "left") {
+      player.facing = -1;
+    } else if (direction === "right") {
+      player.facing = 1;
+    }
+
+    return {
+      accepted: true,
+      swingId,
+      bySessionId: sessionId,
+      characterId: player.characterId,
+      direction,
+      x: player.x,
+      y: player.y,
+      hits,
+      shortcutOpenedNotice,
+    };
+  }
+
   handleInteractionRequest(sessionId: string): {
     accepted: boolean;
     reason?: string;
@@ -531,6 +771,16 @@ export class CoopSimulation {
     let activatedCheckpoint: string | null = null;
     let discoveredSecret: string | null = null;
 
+    let transitionedTo: {
+      roomId: string;
+      roomTitle: string;
+      spawnKey: string;
+      spawnA: { x: number; y: number };
+      spawnB: { x: number; y: number };
+      transitionSeq: number;
+    } | null = null;
+    this.pendingTeamRestoreNotice = null;
+
     if (this.crystalCooldownMs > 0) {
       this.crystalCooldownMs = Math.max(0, this.crystalCooldownMs - deltaMs);
     }
@@ -554,6 +804,12 @@ export class CoopSimulation {
         this.pebbleCooldownBySlot[slot] = Math.max(
           0,
           this.pebbleCooldownBySlot[slot] - deltaMs
+        );
+      }
+      if (this.attackCooldownBySlot[slot] > 0) {
+        this.attackCooldownBySlot[slot] = Math.max(
+          0,
+          this.attackCooldownBySlot[slot] - deltaMs
         );
       }
     }
@@ -597,6 +853,12 @@ export class CoopSimulation {
       if (touched) {
         this.activeCheckpointId = cp.id;
         activatedCheckpoint = cp.id;
+        this.lastActivatedCheckpointTarget = {
+          roomId: this.roomId,
+          checkpointId: cp.id,
+          spawnA: { ...cp.spawnA },
+          spawnB: { ...cp.spawnB },
+        };
         if (this.room.isShelter) {
           this.activatedShelters.add(this.room.regionId);
           this.worldChanges.add(`shelter_lit:${this.room.regionId}`);
@@ -642,16 +904,34 @@ export class CoopSimulation {
         const target = this.players.find((p) => p.sessionId === sid);
         if (target && this.hurtCooldownBySlot[target.slot] <= 0) {
           this.hurtCooldownBySlot[target.slot] = 1500;
-          hurtPlayers.push({ sessionId: sid, source: "listener" });
+          const res = this.applyTeamDamage(
+            target,
+            2,
+            "listener",
+            undefined,
+            hurtPlayers
+          );
+          if (res.transition) {
+            transitionedTo = res.transition;
+          }
+          if (res.restored) {
+            break;
+          }
         }
       }
     }
 
     // 5. Authoritative Sentinel patrols & contact hits
-    this.updateEnemies(deltaMs, dt, hurtPlayers);
+    const enemyTransition = this.updateEnemies(deltaMs, dt, hurtPlayers);
+    if (enemyTransition && !transitionedTo) {
+      transitionedTo = enemyTransition;
+    }
 
     // 6. Environmental Hazards
-    this.updateHazards(hurtPlayers);
+    const hazardTransition = this.updateHazards(hurtPlayers);
+    if (hazardTransition && !transitionedTo) {
+      transitionedTo = hazardTransition;
+    }
 
     // 7. Final demo completion check (Room 11 Horizon Summit Overlook) & Multi-way Transitions
     const exitTransition = this.room.transitions.find((t) => t.id === "exit_portal");
@@ -664,15 +944,6 @@ export class CoopSimulation {
       }
     }
 
-    let transitionedTo: {
-      roomId: string;
-      roomTitle: string;
-      spawnKey: string;
-      spawnA: { x: number; y: number };
-      spawnB: { x: number; y: number };
-      transitionSeq: number;
-    } | null = null;
-
     for (const p of this.players) {
       p.atExitGate = Boolean(
         exitTransition &&
@@ -682,7 +953,7 @@ export class CoopSimulation {
       );
     }
 
-    if (this.transitionLockMs <= 0) {
+    if (!transitionedTo && this.transitionLockMs <= 0) {
       for (const transition of this.room.transitions) {
         if (!this.isTransitionUnlocked(transition)) {
           continue;
@@ -718,6 +989,12 @@ export class CoopSimulation {
       discoveredSecret,
       transitionedTo,
     };
+  }
+
+  consumePendingRestoreNotice(): string | null {
+    const n = this.pendingTeamRestoreNotice;
+    this.pendingTeamRestoreNotice = null;
+    return n;
   }
 
   buildSnapshot(): WorldSnapshot {
@@ -756,6 +1033,25 @@ export class CoopSimulation {
       },
       enemies: this.enemies.map((e) => ({ ...e })),
       listener: this.listener ? this.listener.getSnapshot() : null,
+      sharedHealth: {
+        currentHalfHearts: this.sharedHalfHearts,
+        maxHalfHearts: MAX_SHARED_HALF_HEARTS,
+        invulnerable: this.devInvulnerable,
+      },
+      echoMeter: {
+        current: this.echoMeter,
+        max: MAX_ECHO_METER,
+        echoThreadUnlocked: this.echoThreadUnlocked,
+      },
+      trainingTarget: this.room.trainingTarget
+        ? {
+            id: this.room.trainingTarget.id,
+            x: this.room.trainingTarget.x,
+            y: this.room.trainingTarget.y,
+            hits: this.trainingTargetHits,
+            lastHitTime: this.lastTrainingTargetHitTime,
+          }
+        : null,
       expeditionComplete: this.expeditionComplete,
     };
   }
@@ -907,11 +1203,99 @@ export class CoopSimulation {
     };
   }
 
+  private applyTeamDamage(
+    target: SyncedPlayerState,
+    halfHeartsCost: number,
+    source: string,
+    respawn: { x: number; y: number } | undefined,
+    hurtPlayers: Array<{ sessionId: string; source: string; respawn?: { x: number; y: number } }>
+  ): {
+    restored: boolean;
+    transition: {
+      roomId: string;
+      roomTitle: string;
+      spawnKey: string;
+      spawnA: { x: number; y: number };
+      spawnB: { x: number; y: number };
+      transitionSeq: number;
+    } | null;
+  } {
+    if (!target.sessionId) {
+      return { restored: false, transition: null };
+    }
+    if (this.devInvulnerable) {
+      hurtPlayers.push({ sessionId: target.sessionId, source, respawn });
+      return { restored: false, transition: null };
+    }
+
+    this.sharedHalfHearts = Math.max(0, this.sharedHalfHearts - halfHeartsCost);
+    if (this.sharedHalfHearts > 0) {
+      hurtPlayers.push({ sessionId: target.sessionId, source, respawn });
+      return { restored: false, transition: null };
+    }
+
+    // Shared team health depleted: restore full 5 hearts & return both players to last activated checkpoint
+    this.sharedHalfHearts = MAX_SHARED_HALF_HEARTS;
+    this.hurtCooldownBySlot[1] = 1400;
+    this.hurtCooldownBySlot[2] = 1400;
+    this.pendingTeamRestoreNotice =
+      "Team Health Depleted — Returned Together to Sanctuary Checkpoint";
+
+    const saved = this.lastActivatedCheckpointTarget;
+    if (saved && saved.roomId !== this.roomId) {
+      const tr = this.loadRoom(saved.roomId, "default");
+      this.activeCheckpointId = saved.checkpointId;
+      this.players[0].x = saved.spawnA.x;
+      this.players[0].y = saved.spawnA.y;
+      this.players[1].x = saved.spawnB.x;
+      this.players[1].y = saved.spawnB.y;
+      tr.spawnA = { ...saved.spawnA };
+      tr.spawnB = { ...saved.spawnB };
+      return { restored: true, transition: tr };
+    }
+
+    const activeCp = this.room.checkpoints.find(
+      (cp) => cp.id === this.activeCheckpointId
+    );
+    const cpPair = saved && saved.roomId === this.roomId
+      ? { spawnA: saved.spawnA, spawnB: saved.spawnB }
+      : activeCp
+      ? { spawnA: activeCp.spawnA, spawnB: activeCp.spawnB }
+      : this.room.spawns.default;
+
+    for (const p of this.players) {
+      const pt = p.slot === 1 ? cpPair.spawnA : cpPair.spawnB;
+      p.x = pt.x;
+      p.y = pt.y;
+      p.vx = 0;
+      p.vy = 0;
+      if (p.sessionId) {
+        hurtPlayers.push({ sessionId: p.sessionId, source, respawn: pt });
+      }
+    }
+    return { restored: true, transition: null };
+  }
+
   private updateEnemies(
     deltaMs: number,
     dt: number,
     hurtPlayers: Array<{ sessionId: string; source: string; respawn?: { x: number; y: number } }>
-  ): void {
+  ): {
+    roomId: string;
+    roomTitle: string;
+    spawnKey: string;
+    spawnA: { x: number; y: number };
+    spawnB: { x: number; y: number };
+    transitionSeq: number;
+  } | null {
+    let teamResetTransition: {
+      roomId: string;
+      roomTitle: string;
+      spawnKey: string;
+      spawnA: { x: number; y: number };
+      spawnB: { x: number; y: number };
+      transitionSeq: number;
+    } | null = null;
     for (let i = 0; i < this.enemies.length; i += 1) {
       const enemy = this.enemies[i];
       const def = this.room.enemies[i];
@@ -959,19 +1343,38 @@ export class CoopSimulation {
         const dist = Math.hypot(p.x - enemy.x, p.y - 24 - enemy.y);
         if (dist <= def.hitRadius) {
           this.hurtCooldownBySlot[p.slot] = 1400;
-          hurtPlayers.push({ sessionId: p.sessionId, source: "sentinel" });
+          const res = this.applyTeamDamage(p, 1, "sentinel", undefined, hurtPlayers);
+          if (res.restored) {
+            return res.transition;
+          }
         }
       }
     }
+    return teamResetTransition;
   }
 
   private updateHazards(
     hurtPlayers: Array<{ sessionId: string; source: string; respawn?: { x: number; y: number } }>
-  ): void {
+  ): {
+    roomId: string;
+    roomTitle: string;
+    spawnKey: string;
+    spawnA: { x: number; y: number };
+    spawnB: { x: number; y: number };
+    transitionSeq: number;
+  } | null {
     const activeCp = this.room.checkpoints.find(
       (cp) => cp.id === this.activeCheckpointId
     );
     const fallbackSpawn = this.room.spawns.default;
+    let teamResetTransition: {
+      roomId: string;
+      roomTitle: string;
+      spawnKey: string;
+      spawnA: { x: number; y: number };
+      spawnB: { x: number; y: number };
+      transitionSeq: number;
+    } | null = null;
 
     for (const hazard of this.room.hazards) {
       for (const p of this.players) {
@@ -993,14 +1396,14 @@ export class CoopSimulation {
             : p.slot === 1
             ? fallbackSpawn.spawnA
             : fallbackSpawn.spawnB;
-          hurtPlayers.push({
-            sessionId: p.sessionId,
-            source: hazard.kind,
-            respawn,
-          });
+          const res = this.applyTeamDamage(p, 1, hazard.kind, respawn, hurtPlayers);
+          if (res.restored) {
+            return res.transition;
+          }
         }
       }
     }
+    return teamResetTransition;
   }
 
   private isInsideAnyZone(x: number, y: number, zones: ZoneDef[]): boolean {

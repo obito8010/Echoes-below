@@ -128,6 +128,12 @@ export type NpcDef = {
   lines: string[];
 };
 
+export type TrainingTargetDef = {
+  id: string;
+  x: number;
+  y: number;
+};
+
 export type ServerRoomBlueprint = {
   roomId: string;
   regionId: WorldRegionId;
@@ -141,6 +147,7 @@ export type ServerRoomBlueprint = {
   plates: PlateDef[];
   door: DoorDef | null;
   crystal: CrystalDef | null;
+  trainingTarget?: TrainingTargetDef | null;
   levers: LeverDef[];
   shortcutWalls: ShortcutWallDef[];
   enemies: EnemySpawnDef[];
@@ -258,7 +265,7 @@ export const WORLD_ROOMS: Record<string, ServerRoomBlueprint> = {
     roomId: "room_02",
     regionId: "shelter",
     order: 2,
-    title: "02 • THE SHELTER",
+    title: "02 • THE ROOTBOUND SANCTUARY",
     worldWidth: 2400,
     worldHeight: 1120,
     pitThresholdY: 1100,
@@ -273,6 +280,7 @@ export const WORLD_ROOMS: Record<string, ServerRoomBlueprint> = {
     plates: [],
     door: null,
     crystal: null,
+    trainingTarget: { id: "r2_training_dummy", x: 1265, y: 760 },
     levers: [
       {
         id: "r2_east_lever",
@@ -280,7 +288,7 @@ export const WORLD_ROOMS: Record<string, ServerRoomBlueprint> = {
         y: 760,
         interactRadius: 95,
         flagId: "lever_shelter_east",
-        notice: "Bulkhead Lever Pulled — East Gate into The Forgotten Passage Unsealed!",
+        notice: "Rootbound Lock Released — Forgotten Exit Gate Unsealed!",
       },
     ],
     shortcutWalls: [
@@ -294,7 +302,7 @@ export const WORLD_ROOMS: Record<string, ServerRoomBlueprint> = {
         flagId: "lever_shelter_east",
         kind: "gate",
         openFromSide: "any",
-        notice: "East Maintenance Bulkhead Opened!",
+        notice: "Sanctuary East Gate Opened!",
       },
       {
         id: "r2_west_shortcut_wall",
@@ -306,7 +314,7 @@ export const WORLD_ROOMS: Record<string, ServerRoomBlueprint> = {
         flagId: "shortcut_shelter_vent",
         kind: "breakable",
         openFromSide: "right",
-        notice: "Upper Vent Grate Broken — Shortcut to Shelter Cache Opened!",
+        notice: "Dormitory Timber Partition Broken — Cache Shortcut Opened!",
       },
     ],
     enemies: [],
@@ -318,12 +326,12 @@ export const WORLD_ROOMS: Record<string, ServerRoomBlueprint> = {
       y: 760,
       interactRadius: 115,
       lines: [
-        "Rest beneath the amber lantern, little wanderers. This hearth remembers those who shelter here.",
-        "Vertical shafts and old vents weave these ruins together — high roots above The Passage even loop back to our east balcony.",
-        "Pull the copper bulkhead lever to the east when you are ready to step into The Forgotten Passage.",
+        "Rest beneath these hollowed boughs, little wanderers. The Rootbound Hearth remembers every spark.",
+        "Strike the woven husk in the workshop with your Echo Claw to test your reach and awaken Echo resonance.",
+        "Follow the cistern root steps or climb the upper canopy — the ancient passages still weave back toward this sanctuary.",
       ],
     },
-    waterZones: [],
+    waterZones: [{ x: 476, y: 782, width: 144, height: 70 }],
     metalZones: [],
     hideZones: [],
     hazards: [],

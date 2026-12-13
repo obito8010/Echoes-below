@@ -124,6 +124,12 @@ export type LevelNpcSpec = {
   y: number;
 };
 
+export type LevelTrainingTargetSpec = {
+  id: string;
+  x: number;
+  y: number;
+};
+
 export type RoomBlueprint = {
   roomId: string;
   regionId?: string;
@@ -143,6 +149,7 @@ export type RoomBlueprint = {
   plates: Array<{ id: "plate_a" | "plate_b"; x: number; y: number; width: number; height: number }>;
   door: RectBounds | null;
   crystal: Point2D | null;
+  trainingTarget?: LevelTrainingTargetSpec | null;
   levers?: LevelLeverSpec[];
   shortcutWalls?: LevelShortcutWallSpec[];
   enemies: LevelEnemySpawnSpec[];

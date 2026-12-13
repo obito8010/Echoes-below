@@ -8,6 +8,7 @@ export type ExtendedControlsSnapshot = {
   crouchHeld: boolean;
   jumpOffClimbPressed: boolean;
   interactPressed: boolean;
+  attackPressed: boolean;
   throwPebblePressed: boolean;
   hurtTestPressed: boolean;
   soundTestPressed: boolean;
@@ -22,6 +23,7 @@ export type SingleCharacterControls = {
   crouchHeld: boolean;
   jumpOffClimbPressed?: boolean;
   interactPressed: boolean;
+  attackPressed?: boolean;
 };
 
 export type DualPlayerControlsSnapshot = {
@@ -57,6 +59,10 @@ export class KeyboardInput {
   private readonly kP2RightKey: Phaser.Input.Keyboard.Key;
   private readonly uP2JumpKey: Phaser.Input.Keyboard.Key;
   private readonly jP2ActionKey: Phaser.Input.Keyboard.Key;
+  private readonly qAttackKey: Phaser.Input.Keyboard.Key;
+  private readonly xAttackKey: Phaser.Input.Keyboard.Key;
+  private readonly oP2AttackKey: Phaser.Input.Keyboard.Key;
+  private readonly iP2AttackKey: Phaser.Input.Keyboard.Key;
 
   private wasJumpHeld = false;
   private wasP1JumpHeld = false;
@@ -89,6 +95,10 @@ export class KeyboardInput {
     this.kP2RightKey = keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.K);
     this.uP2JumpKey = keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.U);
     this.jP2ActionKey = keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.J);
+    this.qAttackKey = keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.Q);
+    this.xAttackKey = keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.X);
+    this.oP2AttackKey = keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.O);
+    this.iP2AttackKey = keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.I);
 
     keyboard.addCapture([
       Phaser.Input.Keyboard.KeyCodes.TAB,
@@ -144,6 +154,10 @@ export class KeyboardInput {
       crouchHeld,
       jumpOffClimbPressed: spacePressed || (moveX !== 0 && jumpPressed),
       interactPressed: Phaser.Input.Keyboard.JustDown(this.interactKey),
+      attackPressed:
+        Phaser.Input.Keyboard.JustDown(this.jP2ActionKey) ||
+        Phaser.Input.Keyboard.JustDown(this.xAttackKey) ||
+        Phaser.Input.Keyboard.JustDown(this.qAttackKey),
       throwPebblePressed: Phaser.Input.Keyboard.JustDown(this.throwKey),
       hurtTestPressed: Phaser.Input.Keyboard.JustDown(this.hurtKey),
       soundTestPressed: Phaser.Input.Keyboard.JustDown(this.soundKey),
@@ -202,6 +216,9 @@ export class KeyboardInput {
         crouchHeld: p1ActionHeld,
         jumpOffClimbPressed: p1MoveX !== 0 && p1JumpPressed,
         interactPressed: Phaser.Input.Keyboard.JustDown(this.sKey),
+        attackPressed:
+          Phaser.Input.Keyboard.JustDown(this.qAttackKey) ||
+          Phaser.Input.Keyboard.JustDown(this.interactKey),
       },
       player2: {
         movement: {
@@ -216,6 +233,9 @@ export class KeyboardInput {
         crouchHeld: p2ActionHeld,
         jumpOffClimbPressed: p2MoveX !== 0 && p2JumpPressed,
         interactPressed: Phaser.Input.Keyboard.JustDown(this.jP2ActionKey),
+        attackPressed:
+          Phaser.Input.Keyboard.JustDown(this.oP2AttackKey) ||
+          Phaser.Input.Keyboard.JustDown(this.iP2AttackKey),
       },
       switchCameraPressed: Phaser.Input.Keyboard.JustDown(this.switchKey),
       mapTogglePressed: Phaser.Input.Keyboard.JustDown(this.mapKey),

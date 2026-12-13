@@ -107,7 +107,8 @@ export class RoomManager {
         blueprint.worldHeight,
         blueprint.colliders,
         blueprint.climbZones[0],
-        blueprint.npc ? { x: blueprint.npc.x, y: blueprint.npc.y } : { x: 1050, y: 760 }
+        blueprint.npc ? { x: blueprint.npc.x, y: blueprint.npc.y } : { x: 1050, y: 760 },
+        blueprint.waterZones[0]
       );
       for (const extraClimb of blueprint.climbZones.slice(1)) {
         const vx = extraClimb.x + extraClimb.width / 2;

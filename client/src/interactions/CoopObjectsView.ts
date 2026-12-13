@@ -89,6 +89,9 @@ export class CoopObjectsView {
   private readonly transitions: TransitionVisual[] = [];
   private readonly checkpoints: CheckpointVisual[] = [];
   private readonly secrets: SecretVisual[] = [];
+  private trainingRig: Phaser.GameObjects.Container | null = null;
+  private trainingRune: Phaser.GameObjects.Arc | null = null;
+  private lastTrainingHitTimestamp = 0;
 
   constructor(
     private readonly scene: Phaser.Scene,
@@ -309,6 +312,34 @@ export class CoopObjectsView {
           .setDepth(5)
       );
       this.checkpoints.push({ id: cp.id, beacon });
+    }
+
+    // Sanctuary Echo Claw Training Target
+    if (blueprint.trainingTarget) {
+      const tt = blueprint.trainingTarget;
+      const rig = this.track(scene.add.container(tt.x, tt.y).setDepth(6));
+      const gfx = scene.add.graphics();
+      // Carved root post & crossbeam
+      gfx.fillStyle(0x2a1c14, 1);
+      gfx.fillRoundedRect(-6, -68, 12, 68, 4);
+      gfx.fillStyle(0x3a261a, 1);
+      gfx.fillRoundedRect(-22, -52, 44, 10, 4);
+      // Woven bark husk bolster
+      gfx.fillStyle(0x4b3523, 1);
+      gfx.fillRoundedRect(-17, -64, 34, 40, 8);
+      gfx.lineStyle(1.8, 0x926841, 0.85);
+      gfx.strokeRoundedRect(-17, -64, 34, 40, 8);
+      // Rope binding bands
+      gfx.lineStyle(2, 0x785a3c, 0.9);
+      gfx.lineBetween(-16, -50, 16, -50);
+      gfx.lineBetween(-16, -34, 16, -34);
+
+      const rune = scene.add
+        .circle(0, -44, 8, 0xf59e0b, 0.72)
+        .setStrokeStyle(1.5, 0xfef3c7, 0.85);
+      rig.add([gfx, rune]);
+      this.trainingRig = rig;
+      this.trainingRune = rune;
     }
 
     // Environmental Hazards (with high-readability top warning edge)
@@ -562,6 +593,14 @@ export class CoopObjectsView {
       cp.beacon.setFillStyle(lit ? 0x5eead4 : 0x1e3a46, 1);
     }
 
+    if (
+      snapshot.trainingTarget &&
+      snapshot.trainingTarget.lastHitTime > this.lastTrainingHitTimestamp
+    ) {
+      this.lastTrainingHitTimestamp = snapshot.trainingTarget.lastHitTime;
+      this.triggerTrainingHit();
+    }
+
     for (const sec of this.secrets) {
       if (!sec.revealed && snapshot.discoveredSecrets.includes(sec.id)) {
         sec.revealed = true;
@@ -630,7 +669,30 @@ export class CoopObjectsView {
     });
   }
 
+  triggerTrainingHit(accentColor = 0x67e8f9): void {
+    if (!this.trainingRig || !this.trainingRune) {
+      return;
+    }
+    this.trainingRune.setFillStyle(accentColor, 1);
+    this.scene.tweens.killTweensOf(this.trainingRig);
+    this.trainingRig.setAngle(0);
+    this.scene.tweens.add({
+      targets: this.trainingRig,
+      angle: 11,
+      duration: 75,
+      yoyo: true,
+      repeat: 1,
+      ease: "Sine.easeOut",
+      onComplete: () => {
+        this.trainingRig?.setAngle(0);
+        this.trainingRune?.setFillStyle(0xf59e0b, 0.72);
+      },
+    });
+  }
+
   destroy(): void {
+    this.trainingRig = null;
+    this.trainingRune = null;
     for (const obj of this.ownedObjects) {
       obj.destroy();
     }

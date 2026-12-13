@@ -9,6 +9,7 @@ export type GameSettings = {
   ambientEffects: boolean;
   touchControls: TouchControlsMode;
   localTestDualControls: boolean;
+  devUnlimitedHealth: boolean;
 };
 
 const STORAGE_KEY = "echoes_below_settings_v1";
@@ -22,6 +23,7 @@ const DEFAULT_SETTINGS: GameSettings = {
   ambientEffects: true,
   touchControls: "auto",
   localTestDualControls: true,
+  devUnlimitedHealth: false,
 };
 
 type SettingsListener = (settings: GameSettings) => void;
@@ -99,6 +101,10 @@ class SettingsStoreImpl {
           typeof parsed.localTestDualControls === "boolean"
             ? parsed.localTestDualControls
             : DEFAULT_SETTINGS.localTestDualControls,
+        devUnlimitedHealth:
+          typeof parsed.devUnlimitedHealth === "boolean"
+            ? parsed.devUnlimitedHealth
+            : DEFAULT_SETTINGS.devUnlimitedHealth,
       };
     } catch {
       return { ...DEFAULT_SETTINGS };

@@ -109,6 +109,17 @@ export type PersistentWorldStateSnapshot = {
   worldChanges: string[];
 };
 
+export type EchoClawDirection = "left" | "right" | "up" | "down";
+
+export type EchoClawSwingBroadcast = {
+  bySessionId: string;
+  characterId: CharacterSlotId;
+  direction: EchoClawDirection;
+  x: number;
+  y: number;
+  hits: Array<{ targetId: string; kind: "training_target" | "sentinel" | "shortcut"; x: number; y: number }>;
+};
+
 export type WorldSnapshot = {
   serverTime: number;
   roomId: string;
@@ -131,6 +142,23 @@ export type WorldSnapshot = {
   worldState: PersistentWorldStateSnapshot;
   enemies: SyncedEnemySnapshot[];
   listener: SyncedListenerSnapshot | null;
+  sharedHealth: {
+    currentHalfHearts: number;
+    maxHalfHearts: number;
+    invulnerable: boolean;
+  };
+  echoMeter: {
+    current: number;
+    max: number;
+    echoThreadUnlocked: boolean;
+  };
+  trainingTarget: {
+    id: string;
+    x: number;
+    y: number;
+    hits: number;
+    lastHitTime: number;
+  } | null;
   expeditionComplete: boolean;
 };
 
@@ -147,6 +175,7 @@ export type GameplaySyncCallbacks = {
   onSnapshot: (snapshot: WorldSnapshot) => void;
   onHurt: (payload: { source: string; respawn?: { x: number; y: number } }) => void;
   onInteractionEffect: (effect: string) => void;
+  onEchoClawSwing?: (swing: EchoClawSwingBroadcast) => void;
   onSoundWave: (wave: SoundWaveBroadcast) => void;
   onPebbleThrown: (pebble: PebbleThrowBroadcast) => void;
   onCheckpointActivated: (checkpointId: string) => void;
@@ -209,6 +238,15 @@ export class GameplaySync {
       this.room.onMessage("sound_wave", (wave: SoundWaveBroadcast) => {
         this.callbacks.onSoundWave(wave);
       })
+    );
+
+    this.unsubscribers.push(
+      this.room.onMessage(
+        "echo_claw_swing",
+        (swing: EchoClawSwingBroadcast) => {
+          this.callbacks.onEchoClawSwing?.(swing);
+        }
+      )
     );
 
     this.unsubscribers.push(
@@ -319,6 +357,18 @@ export class GameplaySync {
 
   sendThrowPebble(): void {
     this.room.send("throw_pebble");
+  }
+
+  sendEchoClawAttack(direction: EchoClawDirection): void {
+    this.room.send("echo_claw_attack", { direction });
+  }
+
+  sendDevInvulnerable(enabled: boolean): void {
+    this.room.send("set_dev_invulnerable", { enabled });
+  }
+
+  sendEchoThreadAttempt(): void {
+    this.room.send("echo_thread_attempt");
   }
 
   markIntentionalLeave(): void {

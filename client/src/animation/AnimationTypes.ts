@@ -5,6 +5,7 @@ export type CharacterAnimState =
   | "running"
   | "jump_anticipation"
   | "jump_takeoff"
+  | "double_jump_flip"
   | "rising"
   | "falling"
   | "landing_light"
@@ -14,7 +15,17 @@ export type CharacterAnimState =
   | "swimming"
   | "hurt"
   | "interaction"
-  | "sleeping";
+  | "sleeping"
+  | "attack_left"
+  | "attack_right"
+  | "attack_up"
+  | "attack_down"
+  | "idle_stretch"
+  | "idle_yawn"
+  | "idle_confused"
+  | "head_pat"
+  | "head_pat_react"
+  | "worried_idle";
 
 export type EyeAnimState = "open" | "half" | "closed" | "squint";
 

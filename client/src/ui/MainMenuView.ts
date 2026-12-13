@@ -32,6 +32,7 @@ export class MainMenuView {
   private readonly muteButton: HTMLButtonElement;
   private readonly particlesButton: HTMLButtonElement;
   private readonly dualControlsButton: HTMLButtonElement;
+  private readonly devInvulnButton: HTMLButtonElement;
   private readonly touchModeButtons: Map<TouchControlsMode, HTMLButtonElement>;
 
   private readonly unsubscribeSettings: () => void;
@@ -187,6 +188,13 @@ export class MainMenuView {
 
           <div class="echoes-setting-row">
             <div class="echoes-setting-header">
+              <span>Dev Testing: Invulnerability (Default Off)</span>
+              <button type="button" class="echoes-toggle-btn" data-role="dev-invuln-toggle">Off</button>
+            </div>
+          </div>
+
+          <div class="echoes-setting-row">
+            <div class="echoes-setting-header">
               <span>Touch Controls</span>
             </div>
             <div class="echoes-segment-group">
@@ -262,6 +270,7 @@ export class MainMenuView {
     this.muteButton = this.requireElement('[data-role="mute-toggle"]');
     this.particlesButton = this.requireElement('[data-role="particles-toggle"]');
     this.dualControlsButton = this.requireElement('[data-role="dual-controls-toggle"]');
+    this.devInvulnButton = this.requireElement('[data-role="dev-invuln-toggle"]');
 
     this.touchModeButtons = new Map<TouchControlsMode, HTMLButtonElement>([
       ["auto", this.requireElement('[data-touch-mode="auto"]')],
@@ -328,6 +337,13 @@ export class MainMenuView {
       });
     });
 
+    this.devInvulnButton.addEventListener("click", () => {
+      const current = SettingsStore.get();
+      SettingsStore.update({
+        devUnlimitedHealth: !current.devUnlimitedHealth,
+      });
+    });
+
     for (const [mode, button] of this.touchModeButtons.entries()) {
       button.addEventListener("click", () => {
         SettingsStore.update({ touchControls: mode });
@@ -390,6 +406,9 @@ export class MainMenuView {
 
     this.dualControlsButton.textContent = settings.localTestDualControls ? "On" : "Off";
     this.dualControlsButton.classList.toggle("is-active", settings.localTestDualControls);
+
+    this.devInvulnButton.textContent = settings.devUnlimitedHealth ? "On" : "Off";
+    this.devInvulnButton.classList.toggle("is-active", settings.devUnlimitedHealth);
 
     for (const [mode, button] of this.touchModeButtons.entries()) {
       button.classList.toggle("is-active", settings.touchControls === mode);

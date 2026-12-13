@@ -101,6 +101,33 @@ class GameSoundEffectsImpl {
     this.noiseBurst(ctx, sink.input, noiseBuf, "bandpass", 1150, 0.1, 0.05);
   }
 
+  playClawSlash(isAmber: boolean, sourceX: number, listenerX: number): void {
+    const ctx = SoundEngine.getContext();
+    const sink = SoundEngine.createSpatialSink("sfx", sourceX, listenerX, 900);
+    const noiseBuf = SoundEngine.getNoiseBuffer();
+    if (!ctx || !sink || !noiseBuf) {
+      return;
+    }
+
+    const startHz = isAmber ? 440 : 540;
+    const endHz = isAmber ? 190 : 260;
+    this.tone(ctx, sink.input, "triangle", startHz, endHz, 0.11, 0.08);
+    this.noiseBurst(ctx, sink.input, noiseBuf, "bandpass", isAmber ? 1350 : 1750, 0.11, 0.075);
+  }
+
+  playClawHit(isAmber: boolean, sourceX: number, listenerX: number): void {
+    const ctx = SoundEngine.getContext();
+    const sink = SoundEngine.createSpatialSink("sfx", sourceX, listenerX, 900);
+    const noiseBuf = SoundEngine.getNoiseBuffer();
+    if (!ctx || !sink || !noiseBuf) {
+      return;
+    }
+
+    this.tone(ctx, sink.input, "sawtooth", isAmber ? 280 : 340, 110, 0.12, 0.09);
+    this.tone(ctx, sink.input, "sine", isAmber ? 620 : 780, 420, 0.15, 0.07);
+    this.noiseBurst(ctx, sink.input, noiseBuf, "bandpass", 960, 0.09, 0.065);
+  }
+
   playLanding(
     surface: SurfaceKind,
     landingSpeed: number,

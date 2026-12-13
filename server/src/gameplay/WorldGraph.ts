@@ -46,7 +46,7 @@ export const WORLD_REGION_GRAPH: Record<WorldRegionId, WorldRegionMeta> = {
     regionId: "shelter",
     roomId: "room_02",
     order: 2,
-    title: "02 • THE SHELTER",
+    title: "02 • THE ROOTBOUND SANCTUARY",
     isShelter: true,
     gridX: 3,
     gridY: 2,

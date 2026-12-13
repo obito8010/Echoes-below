@@ -142,6 +142,52 @@ export class TeamRoom extends Room {
       }
     });
 
+    this.onMessage(
+      "echo_claw_attack",
+      (client, payload: { direction?: unknown }) => {
+        if (this.phase !== "started" || !this.simulation) {
+          return;
+        }
+        const res = this.simulation.handleEchoClawAttack(
+          client.sessionId,
+          payload?.direction
+        );
+        if (res.accepted) {
+          this.broadcast("echo_claw_swing", {
+            bySessionId: res.bySessionId,
+            characterId: res.characterId,
+            direction: res.direction,
+            x: res.x,
+            y: res.y,
+            hits: res.hits ?? [],
+          });
+          if (res.shortcutOpenedNotice) {
+            this.broadcast("room_notice", { message: res.shortcutOpenedNotice });
+          }
+          this.broadcast("world_snapshot", this.simulation.buildSnapshot());
+        }
+      }
+    );
+
+    this.onMessage(
+      "set_dev_invulnerable",
+      (_client, payload: { enabled?: unknown }) => {
+        if (this.phase !== "started" || !this.simulation) {
+          return;
+        }
+        this.simulation.setDevInvulnerable(Boolean(payload?.enabled));
+        this.broadcast("world_snapshot", this.simulation.buildSnapshot());
+      }
+    );
+
+    this.onMessage("echo_thread_attempt", (client) => {
+      if (this.phase !== "started" || !this.simulation) {
+        return;
+      }
+      const res = this.simulation.handleEchoThreadAttempt();
+      client.send("room_notice", { message: res.reason });
+    });
+
     if (this.mode === "private") {
       this.teamCode = TeamCodeRegistry.allocate(this.roomId).formatted;
     }
@@ -179,6 +225,11 @@ export class TeamRoom extends Room {
 
       if (stepResult.transitionedTo) {
         this.broadcast("room_transition", stepResult.transitionedTo);
+      }
+
+      const restoreNotice = this.simulation.consumePendingRestoreNotice();
+      if (restoreNotice) {
+        this.broadcast("room_notice", { message: restoreNotice });
       }
     }, SIM_TICK_MS);
   }

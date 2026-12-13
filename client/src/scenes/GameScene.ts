@@ -1,4 +1,5 @@
 import Phaser from "phaser";
+import type { AttackAnimState } from "../animation/AnimationStateMachine";
 import { CharacterAnimator } from "../animation/CharacterAnimator";
 import { resolveCharacterManifest } from "../animation/CharacterAssetManifests";
 import { AmbientSoundEvents } from "../audio/AmbientSoundEvents";
@@ -6,6 +7,12 @@ import { GameSoundEffects, type SurfaceKind } from "../audio/GameSoundEffects";
 import { RoomAudioManager } from "../audio/RoomAudioManager";
 import { SoundEngine } from "../audio/SoundEngine";
 import { FollowCamera } from "../camera/FollowCamera";
+import {
+  combatRectsOverlap,
+  computeLocalClawHitbox,
+  spawnEchoClawSlashFX,
+  spawnHeadPatSparkle,
+} from "../combat/EchoClawFX";
 import { KeyboardInput, type SingleCharacterControls } from "../controls/KeyboardInput";
 import { spawnPebbleArcVisual, spawnSoundWaveVisual } from "../enemies/ListenerView";
 import type { RectBounds, RoomBlueprint } from "../levels/LevelTypes";
@@ -23,6 +30,7 @@ import {
 } from "../movement/PlayerController";
 import {
   GameplaySync,
+  type EchoClawDirection,
   type ListenerState,
   type RoomTransitionPayload,
   type SyncedPlayerSnapshot,
@@ -54,6 +62,7 @@ type LocalCharacterActor = {
   standOffsetX: number;
   standOffsetY: number;
   wasInWater: boolean;
+  lastFacing: -1 | 1;
   lastSafePos: { x: number; y: number };
 };
 
@@ -119,12 +128,36 @@ export class GameScene extends Phaser.Scene {
   private latestWorldSnapshot: WorldSnapshot | null = null;
   private worldMapOverlay: WorldMapOverlay | null = null;
 
+  // Stage 4 shared team health (5 hearts = 10 half-hearts), Echo meter, combat & personality timers
+  private localSharedHalfHearts = 10;
+  private localEchoMeter = 0;
+  private localHurtCooldownMs = 0;
+  private localAttackCooldownBySlot: Record<1 | 2, number> = { 1: 0, 2: 0 };
+  private localTrainingHits = 0;
+  private localLastTrainingHitTime = 0;
+  private localLastCheckpointPos: {
+    roomId: string;
+    checkpointId: string | null;
+    spawnA: { x: number; y: number };
+    spawnB: { x: number; y: number };
+  } | null = null;
+  private localIdleTogetherMs = 0;
+  private headPatCooldownMs = 4500;
+  private pendingHeadPatBySlot: Record<1 | 2, "pat" | "react" | null> = {
+    1: null,
+    2: null,
+  };
+
   // HUD & overlays
   private hudRoot: HTMLDivElement | null = null;
   private hudHeaderTitleEl: HTMLSpanElement | null = null;
   private hudAnimStateEl: HTMLSpanElement | null = null;
   private hudListenerEl: HTMLSpanElement | null = null;
   private hudPartnerBadgeEl: HTMLSpanElement | null = null;
+  private hudHeartsEl: HTMLDivElement | null = null;
+  private hudEchoFillEl: HTMLDivElement | null = null;
+  private hudEchoValEl: HTMLSpanElement | null = null;
+  private hudDevBadgeEl: HTMLSpanElement | null = null;
   private hudPromptEl: HTMLDivElement | null = null;
   private hudBannerEl: HTMLDivElement | null = null;
   private hudTitleCardEl: HTMLDivElement | null = null;
@@ -168,6 +201,16 @@ export class GameScene extends Phaser.Scene {
     this.localExploredTransitions.clear();
     this.latestWorldSnapshot = null;
     this.localCaretakerLine = 0;
+    this.localSharedHalfHearts = 10;
+    this.localEchoMeter = 0;
+    this.localHurtCooldownMs = 0;
+    this.localAttackCooldownBySlot = { 1: 0, 2: 0 };
+    this.localTrainingHits = 0;
+    this.localLastTrainingHitTime = 0;
+    this.localLastCheckpointPos = null;
+    this.localIdleTogetherMs = 0;
+    this.headPatCooldownMs = 4500;
+    this.pendingHeadPatBySlot = { 1: null, 2: null };
     SoundEngine.installGestureUnlock();
 
     this.keyboardInput = new KeyboardInput(this);
@@ -236,6 +279,20 @@ export class GameScene extends Phaser.Scene {
 
     if (this.listenerCueCooldownMs > 0) {
       this.listenerCueCooldownMs = Math.max(0, this.listenerCueCooldownMs - delta);
+    }
+    if (this.localHurtCooldownMs > 0) {
+      this.localHurtCooldownMs = Math.max(0, this.localHurtCooldownMs - delta);
+    }
+    if (this.headPatCooldownMs > 0) {
+      this.headPatCooldownMs = Math.max(0, this.headPatCooldownMs - delta);
+    }
+    for (const s of [1, 2] as const) {
+      if (this.localAttackCooldownBySlot[s] > 0) {
+        this.localAttackCooldownBySlot[s] = Math.max(
+          0,
+          this.localAttackCooldownBySlot[s] - delta
+        );
+      }
     }
 
     if (this.gameplaySync) {
@@ -346,6 +403,40 @@ export class GameScene extends Phaser.Scene {
         },
         onSoundWave: (wave) => {
           spawnSoundWaveVisual(this, wave);
+        },
+        onEchoClawSwing: (swing) => {
+          const isMe = swing.bySessionId === this.teamSession?.mySessionId;
+          const listenerX = this.localActor?.controller.getSprite().x ?? swing.x;
+          const isAmber = swing.characterId === "character_a";
+          if (!isMe) {
+            GameSoundEffects.playClawSlash(isAmber, swing.x, listenerX);
+            spawnEchoClawSlashFX(
+              this,
+              swing.characterId,
+              swing.x,
+              swing.y,
+              swing.direction,
+              swing.hits
+            );
+          } else if (swing.hits.length > 0) {
+            spawnEchoClawSlashFX(
+              this,
+              swing.characterId,
+              swing.x,
+              swing.y,
+              swing.direction,
+              swing.hits
+            );
+          }
+          if (swing.hits.length > 0) {
+            GameSoundEffects.playClawHit(isAmber, swing.hits[0].x, listenerX);
+            const active = this.roomManager.getActiveRoom();
+            if (swing.hits.some((h) => h.kind === "training_target")) {
+              active?.objectsView.triggerTrainingHit(
+                isAmber ? 0xfbbf24 : 0x67e8f9
+              );
+            }
+          }
         },
         onPebbleThrown: (pebble) => {
           spawnPebbleArcVisual(this, pebble);
@@ -485,6 +576,13 @@ export class GameScene extends Phaser.Scene {
     }
 
     this.latestWorldSnapshot = snapshot;
+    if (snapshot.sharedHealth) {
+      this.localSharedHalfHearts = snapshot.sharedHealth.currentHalfHearts;
+    }
+    if (snapshot.echoMeter) {
+      this.localEchoMeter = snapshot.echoMeter.current;
+    }
+    this.updateVitalsHud();
     const localX = this.localActor?.controller.getSprite().x;
     this.roomManager.applySnapshot(snapshot, localX);
     if (this.worldMapOverlay?.isOpen()) {
@@ -587,6 +685,7 @@ export class GameScene extends Phaser.Scene {
           crouchHeld: false,
           jumpOffClimbPressed: false,
           interactPressed: false,
+          attackPressed: false,
           throwPebblePressed: false,
           hurtTestPressed: false,
           soundTestPressed: false,
@@ -663,6 +762,78 @@ export class GameScene extends Phaser.Scene {
       this.gameplaySync.sendThrowPebble();
     }
 
+    let attackRequested: AttackAnimState | null = null;
+    if (
+      controls.attackPressed &&
+      !this.localActor.isClimbing &&
+      envMode !== "swimming" &&
+      this.localAttackCooldownBySlot[this.localActor.slot] <= 0
+    ) {
+      this.localAttackCooldownBySlot[this.localActor.slot] = 260;
+      const dir = this.resolveAttackDirection(
+        controls.movement.moveX,
+        controls.verticalMove,
+        motion.facing
+      );
+      attackRequested = this.toAttackAnimState(dir);
+      const isAmber = this.localActor.id === "character_a";
+      GameSoundEffects.playClawSlash(isAmber, sprite.x, sprite.x);
+      spawnEchoClawSlashFX(
+        this,
+        this.localActor.id,
+        sprite.x,
+        sprite.y,
+        dir
+      );
+      this.gameplaySync.sendEchoClawAttack(dir);
+    }
+
+    const partnerReadyPos =
+      this.remotePartner && this.remotePartner.target?.connected
+        ? { x: this.remotePartner.sprite.x, y: this.remotePartner.sprite.y }
+        : null;
+    const partnerRelDir: -1 | 0 | 1 =
+      partnerReadyPos && Math.abs(partnerReadyPos.x - sprite.x) < 260
+        ? partnerReadyPos.x >= sprite.x
+          ? 1
+          : -1
+        : 0;
+
+    if (
+      this.remotePartner &&
+      this.remotePartner.target?.connected &&
+      this.remotePartner.target.isGrounded &&
+      motion.isGrounded &&
+      Math.abs(motion.velocityX) < 10 &&
+      Math.abs(this.remotePartner.target.vx) < 10 &&
+      !this.localActor.isClimbing &&
+      envMode !== "swimming" &&
+      envMode !== "crawling" &&
+      Math.abs(this.remotePartner.sprite.x - sprite.x) >= 22 &&
+      Math.abs(this.remotePartner.sprite.x - sprite.x) <= 72 &&
+      Math.abs(this.remotePartner.sprite.y - sprite.y) <= 28 &&
+      !this.latestWorldSnapshot?.listener &&
+      !mapOpen
+    ) {
+      this.localIdleTogetherMs += delta;
+      if (this.localIdleTogetherMs >= 2600 && this.headPatCooldownMs <= 0) {
+        this.headPatCooldownMs = 18000;
+        this.localIdleTogetherMs = 0;
+        if (this.localActor.id === "character_a") {
+          this.pendingHeadPatBySlot[this.localActor.slot] = "pat";
+          spawnHeadPatSparkle(this, this.remotePartner.sprite.x, this.remotePartner.sprite.y);
+        } else {
+          this.pendingHeadPatBySlot[this.localActor.slot] = "react";
+          spawnHeadPatSparkle(this, sprite.x, sprite.y);
+        }
+      }
+    } else if (Math.abs(motion.velocityX) > 12 || !motion.isGrounded) {
+      this.localIdleTogetherMs = 0;
+    }
+
+    const headPatMode = this.pendingHeadPatBySlot[this.localActor.slot];
+    this.pendingHeadPatBySlot[this.localActor.slot] = null;
+
     const hurtNow = this.pendingServerHurt;
     const interactNow = this.pendingServerInteract;
     this.pendingServerHurt = false;
@@ -678,6 +849,11 @@ export class GameScene extends Phaser.Scene {
       isSwimming: envMode === "swimming",
       hurtRequested: hurtNow,
       interactRequested: interactNow,
+      attackRequested,
+      lowHealth: this.localSharedHalfHearts <= 2,
+      partnerRelDir,
+      headPatRequested: headPatMode === "pat",
+      headPatReactRequested: headPatMode === "react",
     });
 
     if (motion.isGrounded && !inWater) {
@@ -768,6 +944,7 @@ export class GameScene extends Phaser.Scene {
         crouchHeld: false,
         jumpOffClimbPressed: false,
         interactPressed: false,
+        attackPressed: false,
       };
 
       if (!mapOpen && dual.switchCameraPressed) {
@@ -784,20 +961,24 @@ export class GameScene extends Phaser.Scene {
         this.localActor,
         mapOpen ? idleChar : dual.player1,
         delta,
-        activeRoom
+        activeRoom,
+        false,
+        this.soloSecondaryActor
       );
       this.stepLocalControlledActor(
         this.soloSecondaryActor,
         mapOpen ? idleChar : dual.player2,
         delta,
-        activeRoom
+        activeRoom,
+        false,
+        this.localActor
       );
 
       if (this.hudAnimStateEl) {
         this.hudAnimStateEl.textContent = p1Anim;
       }
 
-      this.updateLocalCoopWorld(activeRoom, this.localActor, this.soloSecondaryActor);
+      this.updateLocalCoopWorld(activeRoom, this.localActor, this.soloSecondaryActor, delta);
       return;
     }
 
@@ -815,6 +996,7 @@ export class GameScene extends Phaser.Scene {
           crouchHeld: false,
           jumpOffClimbPressed: false,
           interactPressed: false,
+          attackPressed: false,
           throwPebblePressed: false,
           hurtTestPressed: false,
           soundTestPressed: false,
@@ -844,12 +1026,14 @@ export class GameScene extends Phaser.Scene {
             crouchHeld: controls.crouchHeld,
             jumpOffClimbPressed: controls.jumpOffClimbPressed,
             interactPressed: controls.interactPressed,
+            attackPressed: controls.attackPressed,
           }
         : {
             movement: IDLE_INPUT,
             verticalMove: 0,
             crouchHeld: false,
             interactPressed: false,
+            attackPressed: false,
           };
 
       const animState = this.stepLocalControlledActor(
@@ -857,7 +1041,8 @@ export class GameScene extends Phaser.Scene {
         singleCtrl,
         delta,
         activeRoom,
-        isActive && controls.hurtTestPressed
+        isActive && controls.hurtTestPressed,
+        actors.find((a) => a !== actor) ?? null
       );
 
       if (isActive && this.hudAnimStateEl) {
@@ -866,7 +1051,7 @@ export class GameScene extends Phaser.Scene {
     }
 
     if (this.soloSecondaryActor) {
-      this.updateLocalCoopWorld(activeRoom, this.localActor, this.soloSecondaryActor);
+      this.updateLocalCoopWorld(activeRoom, this.localActor, this.soloSecondaryActor, delta);
     }
   }
 
@@ -875,7 +1060,8 @@ export class GameScene extends Phaser.Scene {
     ctrl: SingleCharacterControls,
     delta: number,
     activeRoom: LoadedRoom,
-    hurtRequested = false
+    hurtRequested = false,
+    partnerActor: LocalCharacterActor | null = null
   ) {
     const bp = activeRoom.blueprint;
     const sprite = actor.controller.getSprite();
@@ -968,10 +1154,80 @@ export class GameScene extends Phaser.Scene {
       envMode = "crawling";
     }
 
+    let attackRequested: AttackAnimState | null = null;
+    if (
+      ctrl.attackPressed &&
+      !actor.isClimbing &&
+      envMode !== "swimming" &&
+      this.localAttackCooldownBySlot[actor.slot] <= 0
+    ) {
+      this.localAttackCooldownBySlot[actor.slot] = 260;
+      const curFacing = actor.lastFacing;
+      const dir = this.resolveAttackDirection(
+        ctrl.movement.moveX,
+        ctrl.verticalMove,
+        curFacing
+      );
+      attackRequested = this.toAttackAnimState(dir);
+      const isAmber = actor.id === "character_a";
+      GameSoundEffects.playClawSlash(isAmber, sprite.x, sprite.x);
+
+      const hitbox = computeLocalClawHitbox(sprite.x, sprite.y, dir, curFacing);
+      const hits: Array<{ x: number; y: number }> = [];
+
+      if (bp.trainingTarget) {
+        const dummyBox = {
+          left: bp.trainingTarget.x - 28,
+          top: bp.trainingTarget.y - 74,
+          width: 56,
+          height: 74,
+        };
+        if (combatRectsOverlap(hitbox, dummyBox)) {
+          this.localTrainingHits += 1;
+          this.localLastTrainingHitTime = Date.now();
+          this.localEchoMeter = Math.min(100, this.localEchoMeter + 12);
+          hits.push({ x: bp.trainingTarget.x, y: bp.trainingTarget.y - 36 });
+          activeRoom.objectsView.triggerTrainingHit(
+            isAmber ? 0xfbbf24 : 0x67e8f9
+          );
+          GameSoundEffects.playClawHit(isAmber, bp.trainingTarget.x, sprite.x);
+        }
+      }
+
+      for (const sw of bp.shortcutWalls ?? []) {
+        if (sw.kind === "gate" || this.localOpenedFlags.has(sw.flagId)) {
+          continue;
+        }
+        const wallBox = {
+          left: sw.x - sw.width / 2,
+          top: sw.y,
+          width: sw.width,
+          height: sw.height,
+        };
+        if (combatRectsOverlap(hitbox, wallBox)) {
+          const sideOk =
+            !sw.openFromSide ||
+            sw.openFromSide === "any" ||
+            (sw.openFromSide === "right" && sprite.x >= sw.x + 4) ||
+            (sw.openFromSide === "left" && sprite.x <= sw.x - 4);
+          if (sideOk) {
+            this.localOpenedFlags.add(sw.flagId);
+            activeRoom.triggerInteractionEffect("shortcut_opened", sprite.x);
+            this.showBanner("Shortcut Broken Open!");
+            hits.push({ x: sw.x, y: sw.y + sw.height * 0.5 });
+            GameSoundEffects.playClawHit(isAmber, sw.x, sprite.x);
+          }
+        }
+      }
+
+      spawnEchoClawSlashFX(this, actor.id, sprite.x, sprite.y, dir, hits);
+    }
+
     const motion = actor.controller.update(delta, {
       ...ctrl.movement,
       environmentMode: envMode,
     });
+    actor.lastFacing = motion.facing;
 
     const surface = this.detectSurface(sprite.x, sprite.y, bp);
     if (!actor.wasInWater && inWater) {
@@ -1001,6 +1257,16 @@ export class GameScene extends Phaser.Scene {
       );
     }
 
+    const pSprite = partnerActor?.controller.getSprite() ?? null;
+    const partnerRelDir: -1 | 0 | 1 =
+      pSprite && Math.abs(pSprite.x - sprite.x) < 260
+        ? pSprite.x >= sprite.x
+          ? 1
+          : -1
+        : 0;
+    const headPatMode = this.pendingHeadPatBySlot[actor.slot];
+    this.pendingHeadPatBySlot[actor.slot] = null;
+
     const animState = actor.animator.update(delta, {
       motion,
       isCrawling: envMode === "crawling" && motion.isGrounded,
@@ -1011,6 +1277,11 @@ export class GameScene extends Phaser.Scene {
       isSwimming: envMode === "swimming",
       hurtRequested,
       interactRequested: triggerInteract,
+      attackRequested,
+      lowHealth: this.localSharedHalfHearts <= 2,
+      partnerRelDir,
+      headPatRequested: headPatMode === "pat",
+      headPatReactRequested: headPatMode === "react",
     });
 
     const body = sprite.body as Phaser.Physics.Arcade.Body;
@@ -1028,11 +1299,91 @@ export class GameScene extends Phaser.Scene {
   private updateLocalCoopWorld(
     activeRoom: LoadedRoom,
     p1: LocalCharacterActor,
-    p2: LocalCharacterActor
+    p2: LocalCharacterActor,
+    deltaMs = 16
   ): void {
     const bp = activeRoom.blueprint;
     const s1 = p1.controller.getSprite();
     const s2 = p2.controller.getSprite();
+
+    // Check hazards in Local 2P Test (shared 5-heart team pool + dev invuln toggle)
+    if (this.localHurtCooldownMs <= 0 && bp.hazards.length > 0) {
+      for (const hz of bp.hazards) {
+        const hitP1 =
+          s1.x >= hz.x &&
+          s1.x <= hz.x + hz.width &&
+          s1.y >= hz.y &&
+          s1.y <= hz.y + hz.height + 16;
+        const hitP2 =
+          s2.x >= hz.x &&
+          s2.x <= hz.x + hz.width &&
+          s2.y >= hz.y &&
+          s2.y <= hz.y + hz.height + 16;
+        if (hitP1 || hitP2) {
+          this.localHurtCooldownMs = 1400;
+          const victim = hitP1 ? p1 : p2;
+          const vSprite = victim.controller.getSprite();
+          GameSoundEffects.playHurt(vSprite.x, s1.x);
+          if (!SettingsStore.get().devUnlimitedHealth) {
+            this.localSharedHalfHearts = Math.max(0, this.localSharedHalfHearts - 1);
+          }
+          if (this.localSharedHalfHearts <= 0) {
+            this.localSharedHalfHearts = 10;
+            const target = this.localLastCheckpointPos;
+            this.showBanner("Team Health Depleted — Restored at Checkpoint");
+            if (target && target.roomId !== bp.roomId) {
+              void this.transitionLocalRoom(target.roomId, "default");
+              return;
+            }
+            const cp = bp.checkpoints.find((c) => c.id === this.localCheckpointId);
+            const fallbackA = cp ? { x: cp.x - 24, y: cp.y } : bp.spawns.default.spawnA;
+            const fallbackB = cp ? { x: cp.x + 24, y: cp.y } : bp.spawns.default.spawnB;
+            p1.controller.resetPosition(fallbackA.x, fallbackA.y);
+            p2.controller.resetPosition(fallbackB.x, fallbackB.y);
+          } else {
+            victim.controller.resetPosition(victim.lastSafePos.x, victim.lastSafePos.y);
+          }
+          break;
+        }
+      }
+    }
+
+    // Safe idle proximity check -> occasional Ash-Kip head pat on Frost-Kip
+    const b1 = s1.body as Phaser.Physics.Arcade.Body | null;
+    const b2 = s2.body as Phaser.Physics.Arcade.Body | null;
+    const bothSafeIdle =
+      Boolean(b1 && (b1.blocked.down || b1.touching.down)) &&
+      Boolean(b2 && (b2.blocked.down || b2.touching.down)) &&
+      Math.abs(b1?.velocity.x ?? 0) < 10 &&
+      Math.abs(b2?.velocity.x ?? 0) < 10 &&
+      !p1.isClimbing &&
+      !p2.isClimbing &&
+      !p1.isCrawlHitboxActive &&
+      !p2.isCrawlHitboxActive &&
+      Math.abs(s1.x - s2.x) >= 22 &&
+      Math.abs(s1.x - s2.x) <= 72 &&
+      Math.abs(s1.y - s2.y) <= 28 &&
+      !this.worldMapOverlay?.isOpen();
+    if (bothSafeIdle) {
+      this.localIdleTogetherMs += deltaMs;
+      if (this.localIdleTogetherMs >= 2600 && this.headPatCooldownMs <= 0) {
+        this.headPatCooldownMs = 18000;
+        this.localIdleTogetherMs = 0;
+        const ash = p1.id === "character_a" ? p1 : p2;
+        const frost = p1.id === "character_b" ? p1 : p2;
+        this.pendingHeadPatBySlot[ash.slot] = "pat";
+        this.pendingHeadPatBySlot[frost.slot] = "react";
+        const fs = frost.controller.getSprite();
+        spawnHeadPatSparkle(this, fs.x, fs.y);
+      }
+    } else if (
+      !b1?.blocked.down ||
+      !b2?.blocked.down ||
+      Math.abs(b1?.velocity.x ?? 0) > 12 ||
+      Math.abs(b2?.velocity.x ?? 0) > 12
+    ) {
+      this.localIdleTogetherMs = 0;
+    }
 
     const onPlate = (
       sx: number,
@@ -1064,6 +1415,12 @@ export class GameScene extends Phaser.Scene {
         (Math.abs(s2.x - cp.x) <= 44 && Math.abs(s2.y - cp.y) <= 54)
       ) {
         this.localCheckpointId = cp.id;
+        this.localLastCheckpointPos = {
+          roomId: bp.roomId,
+          checkpointId: cp.id,
+          spawnA: { x: cp.x - 28, y: cp.y },
+          spawnB: { x: cp.x + 28, y: cp.y },
+        };
         if (bp.isShelter) {
           this.localActivatedShelters.add(regionId);
         }
@@ -1191,10 +1548,30 @@ export class GameScene extends Phaser.Scene {
       },
       enemies: [],
       listener: null,
+      sharedHealth: {
+        currentHalfHearts: this.localSharedHalfHearts,
+        maxHalfHearts: 10,
+        invulnerable: SettingsStore.get().devUnlimitedHealth,
+      },
+      echoMeter: {
+        current: this.localEchoMeter,
+        max: 100,
+        echoThreadUnlocked: false,
+      },
+      trainingTarget: bp.trainingTarget
+        ? {
+            id: bp.trainingTarget.id,
+            x: bp.trainingTarget.x,
+            y: bp.trainingTarget.y,
+            hits: this.localTrainingHits,
+            lastHitTime: this.localLastTrainingHitTime,
+          }
+        : null,
       expeditionComplete: demoSummitComplete,
     };
 
     this.latestWorldSnapshot = dummySnap;
+    this.updateVitalsHud();
     activeRoom.objectsView.applySnapshot(dummySnap, s1.x);
     if (this.worldMapOverlay?.isOpen()) {
       this.worldMapOverlay.render(dummySnap);
@@ -1399,6 +1776,7 @@ export class GameScene extends Phaser.Scene {
       standOffsetX,
       standOffsetY,
       wasInWater: false,
+      lastFacing: 1,
       lastSafePos: { x, y },
     };
   }
@@ -1586,14 +1964,26 @@ export class GameScene extends Phaser.Scene {
       : "";
 
     const controlsText = isMultiplayer
-      ? "A/D: Move &bull; W/Space: Jump &bull; S/Down: Crawl &bull; E: Interact &bull; F: Pebble &bull; M: Map"
+      ? "A/D: Move &bull; W/Space: Jump &bull; S/Down: Crawl &bull; Q/J/X: Echo Claw &bull; E: Interact &bull; F: Pebble &bull; M: Map"
       : SettingsStore.get().localTestDualControls
-      ? "LOCAL 2P TEST &bull; P1: A/D/W/S &bull; P2: H/K/U/J &bull; Tab: Camera &bull; M: Map"
-      : "A/D: Move &bull; W/Space: Jump &bull; S: Crawl &bull; E: Interact &bull; H: Hurt &bull; Tab: Switch &bull; M: Map";
+      ? "LOCAL 2P TEST &bull; P1: A/D/W/S + Q Attack &bull; P2: H/K/U/J + O Attack &bull; Tab: Camera &bull; M: Map"
+      : "A/D: Move &bull; W/Space: Jump &bull; S: Crawl &bull; Q/J/X: Echo Claw &bull; E: Interact &bull; H: Hurt &bull; Tab: Switch &bull; M: Map";
 
     root.innerHTML = `
       <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;flex-wrap:wrap;">
-        <div style="display:flex;gap:8px;flex-wrap:wrap;pointer-events:auto;">
+        <div style="display:flex;gap:8px;flex-wrap:wrap;pointer-events:auto;align-items:center;">
+          <div class="echoes-status-pill" style="gap:8px;padding:6px 12px;" title="Shared Team Hearts">
+            <div data-hud="hearts" style="display:flex;gap:4px;align-items:center;font-size:14px;line-height:1;"></div>
+            <div style="width:1px;height:14px;background:rgba(148,163,184,0.28);"></div>
+            <div style="display:flex;align-items:center;gap:6px;" title="Shared Echo Meter (Echo Thread locked until mini-boss reward)">
+              <span style="font-size:11px;letter-spacing:0.08em;color:#67e8f9;">ECHO</span>
+              <div style="width:68px;height:7px;border-radius:99px;background:rgba(15,23,42,0.85);border:1px solid rgba(103,232,249,0.4);overflow:hidden;">
+                <div data-hud="echo-fill" style="width:0%;height:100%;background:linear-gradient(90deg,#f59e0b,#67e8f9);transition:width 140ms ease;"></div>
+              </div>
+              <span data-hud="echo-val" style="font-size:11px;font-family:monospace;color:#cbd5e1;">0%</span>
+            </div>
+            <span data-hud="dev-invuln-badge" hidden style="font-size:10px;padding:1px 6px;border-radius:99px;background:rgba(245,158,11,0.2);color:#fbbf24;border:1px solid rgba(251,191,36,0.5);">DEV INVULN</span>
+          </div>
           <div class="echoes-status-pill">
             <span class="echoes-status-dot is-connected"></span>
             <span class="echoes-status-value" data-hud="title">${title}</span>
@@ -1670,6 +2060,12 @@ export class GameScene extends Phaser.Scene {
               <button type="button" class="echoes-toggle-btn" data-hud="mix-mute">Off</button>
             </div>
           </div>
+          <div class="echoes-setting-row">
+            <div class="echoes-setting-header">
+              <span>Dev Invulnerability (Default Off)</span>
+              <button type="button" class="echoes-toggle-btn" data-hud="mix-dev-invuln">Off</button>
+            </div>
+          </div>
           <div class="echoes-modal-actions">
             <button type="button" class="echoes-btn echoes-btn-secondary" data-hud="audio-close">
               Close
@@ -1702,6 +2098,10 @@ export class GameScene extends Phaser.Scene {
     this.hudAnimStateEl = root.querySelector('[data-hud="anim"]');
     this.hudListenerEl = root.querySelector('[data-hud="listener"]');
     this.hudPartnerBadgeEl = root.querySelector('[data-hud="partner"]');
+    this.hudHeartsEl = root.querySelector('[data-hud="hearts"]');
+    this.hudEchoFillEl = root.querySelector('[data-hud="echo-fill"]');
+    this.hudEchoValEl = root.querySelector('[data-hud="echo-val"]');
+    this.hudDevBadgeEl = root.querySelector('[data-hud="dev-invuln-badge"]');
     this.hudPromptEl = root.querySelector('[data-hud="prompt"]');
     this.hudBannerEl = root.querySelector('[data-hud="banner"]');
     this.hudTitleCardEl = root.querySelector('[data-hud="title-card"]');
@@ -1723,6 +2123,7 @@ export class GameScene extends Phaser.Scene {
       }
     });
     this.bindInGameAudioMixer(root);
+    this.updateVitalsHud();
 
     root.querySelector('[data-hud="menu"]')?.addEventListener("click", () => {
       void this.exitToMenu();
@@ -1959,6 +2360,7 @@ export class GameScene extends Phaser.Scene {
     const sfxVal = root.querySelector<HTMLSpanElement>('[data-hud="mix-sfx-val"]');
     const ambVal = root.querySelector<HTMLSpanElement>('[data-hud="mix-amb-val"]');
     const muteBtn = root.querySelector<HTMLButtonElement>('[data-hud="mix-mute"]');
+    const devInvulnBtn = root.querySelector<HTMLButtonElement>('[data-hud="mix-dev-invuln"]');
 
     const sync = () => {
       const s = SettingsStore.get();
@@ -1974,6 +2376,12 @@ export class GameScene extends Phaser.Scene {
         muteBtn.textContent = s.muted ? "On" : "Off";
         muteBtn.classList.toggle("is-active", s.muted);
       }
+      if (devInvulnBtn) {
+        devInvulnBtn.textContent = s.devUnlimitedHealth ? "On" : "Off";
+        devInvulnBtn.classList.toggle("is-active", s.devUnlimitedHealth);
+      }
+      this.gameplaySync?.sendDevInvulnerable(s.devUnlimitedHealth);
+      this.updateVitalsHud();
     };
 
     masterIn?.addEventListener("input", () =>
@@ -1992,8 +2400,67 @@ export class GameScene extends Phaser.Scene {
       const s = SettingsStore.get();
       SettingsStore.update({ muted: !s.muted });
     });
+    devInvulnBtn?.addEventListener("click", () => {
+      const s = SettingsStore.get();
+      SettingsStore.update({ devUnlimitedHealth: !s.devUnlimitedHealth });
+    });
 
     sync();
     this.unsubscribeAudioSettings = SettingsStore.subscribe(sync);
+  }
+
+  private resolveAttackDirection(
+    moveX: -1 | 0 | 1,
+    verticalMove: -1 | 0 | 1,
+    facing: -1 | 1
+  ): EchoClawDirection {
+    if (verticalMove < 0) return "up";
+    if (verticalMove > 0) return "down";
+    if (moveX < 0) return "left";
+    if (moveX > 0) return "right";
+    return facing < 0 ? "left" : "right";
+  }
+
+  private toAttackAnimState(dir: EchoClawDirection): AttackAnimState {
+    switch (dir) {
+      case "up":
+        return "attack_up";
+      case "down":
+        return "attack_down";
+      case "left":
+        return "attack_left";
+      case "right":
+        return "attack_right";
+    }
+  }
+
+  private updateVitalsHud(): void {
+    if (this.hudHeartsEl) {
+      const halves = this.localSharedHalfHearts;
+      const pieces: string[] = [];
+      for (let i = 0; i < 5; i += 1) {
+        const rem = halves - i * 2;
+        if (rem >= 2) {
+          pieces.push('<span style="color:#f43f5e;text-shadow:0 0 6px rgba(244,63,94,0.45);">&#9829;</span>');
+        } else if (rem === 1) {
+          pieces.push('<span style="background:linear-gradient(90deg,#f43f5e 50%,rgba(148,163,184,0.35) 50%);-webkit-background-clip:text;-webkit-text-fill-color:transparent;">&#9829;</span>');
+        } else {
+          pieces.push('<span style="color:rgba(148,163,184,0.3);">&#9825;</span>');
+        }
+      }
+      this.hudHeartsEl.innerHTML = pieces.join("");
+    }
+    if (this.hudEchoFillEl) {
+      this.hudEchoFillEl.style.width = `${Math.max(0, Math.min(100, this.localEchoMeter))}%`;
+    }
+    if (this.hudEchoValEl) {
+      this.hudEchoValEl.textContent = `${Math.round(this.localEchoMeter)}%`;
+    }
+    if (this.hudDevBadgeEl) {
+      const invuln =
+        this.latestWorldSnapshot?.sharedHealth?.invulnerable ??
+        SettingsStore.get().devUnlimitedHealth;
+      this.hudDevBadgeEl.hidden = !invuln;
+    }
   }
 }

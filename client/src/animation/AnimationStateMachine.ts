@@ -1,6 +1,12 @@
 import type { PlayerMotionState } from "../movement/PlayerController";
 import type { CharacterAnimState } from "./AnimationTypes";
 
+export type AttackAnimState =
+  | "attack_left"
+  | "attack_right"
+  | "attack_up"
+  | "attack_down";
+
 export type AnimationContextInput = {
   motion: PlayerMotionState;
   isCrawling: boolean;
@@ -9,6 +15,11 @@ export type AnimationContextInput = {
   isSwimming: boolean;
   hurtRequested: boolean;
   interactRequested: boolean;
+  attackRequested?: AttackAnimState | null;
+  lowHealth?: boolean;
+  partnerRelDir?: -1 | 0 | 1;
+  headPatRequested?: boolean;
+  headPatReactRequested?: boolean;
 };
 
 export type SoundReactionEvent = {
@@ -44,9 +55,19 @@ const DEFAULT_MACHINE_CONFIG: AnimationMachineConfig = {
   idleToSleepMs: 7500,
 };
 
+function isAttackState(state: CharacterAnimState): state is AttackAnimState {
+  return (
+    state === "attack_left" ||
+    state === "attack_right" ||
+    state === "attack_up" ||
+    state === "attack_down"
+  );
+}
+
 /**
  * Deterministic animation state machine linking movement, traversal modes,
- * timed jump/landing sequences, idle micro-movements, sleep, and sound reactions.
+ * directional Echo Claw attacks, double-jump flips, personality idle variants,
+ * timed jump/landing sequences, sleep, and sound reactions.
  */
 export class AnimationStateMachine {
   private currentState: CharacterAnimState = "idle";
@@ -55,6 +76,12 @@ export class AnimationStateMachine {
   private microActionTimerMs = 2800;
   private microActionKind: "none" | "glance" | "shift" = "none";
   private microActionRemainingMs = 0;
+
+  private idleVariantCooldownMs = 2600;
+  private idleVariantRemainingMs = 0;
+  private activeIdleVariant: CharacterAnimState | null = null;
+  private lastIdleVariant: CharacterAnimState | null = null;
+  private worriedCooldownMs = 0;
 
   private timedLockRemainingMs = 0;
   private soundReactionRemainingMs = 0;
@@ -79,6 +106,7 @@ export class AnimationStateMachine {
 
     if (this.currentState === "sleeping" && event.wakeSleeping) {
       this.stillDurationMs = 0;
+      this.clearIdleVariant();
       this.currentState = "idle";
       this.stateElapsedMs = 0;
     }
@@ -102,53 +130,80 @@ export class AnimationStateMachine {
         this.soundReactionRemainingMs - dtMs
       );
     }
+    if (this.worriedCooldownMs > 0) {
+      this.worriedCooldownMs = Math.max(0, this.worriedCooldownMs - dtMs);
+    }
 
     const soundImpulse = this.pendingSoundImpulse;
     this.pendingSoundImpulse = 0;
 
-    // 1. Highest-priority reactions: hurt and interaction
+    // 1. Highest-priority reactions: hurt, directional Echo Claw attack, and interaction
     if (input.hurtRequested) {
+      this.clearIdleVariant();
       this.transitionTo("hurt", 380);
+      this.stillDurationMs = 0;
+    } else if (
+      input.attackRequested &&
+      !input.isClimbing &&
+      !input.isSwimming &&
+      this.currentState !== "hurt"
+    ) {
+      this.clearIdleVariant();
+      this.transitionTo(input.attackRequested, 230);
       this.stillDurationMs = 0;
     } else if (
       input.interactRequested &&
       motion.isGrounded &&
-      this.currentState !== "hurt"
+      this.currentState !== "hurt" &&
+      !isAttackState(this.currentState)
     ) {
+      this.clearIdleVariant();
       this.transitionTo("interaction", 440);
       this.stillDurationMs = 0;
     }
 
-    // 2. Active non-interruptible states (hurt / interaction)
+    // 2. Active non-interruptible states (hurt / attack / interaction)
     if (
-      (this.currentState === "hurt" || this.currentState === "interaction") &&
+      (this.currentState === "hurt" ||
+        this.currentState === "interaction" ||
+        isAttackState(this.currentState)) &&
       this.timedLockRemainingMs > 0
     ) {
-      return this.buildSnapshot(previousState, motion.facing, soundImpulse);
+      const atkFacing: -1 | 1 =
+        this.currentState === "attack_left"
+          ? -1
+          : this.currentState === "attack_right"
+          ? 1
+          : motion.facing;
+      return this.buildSnapshot(previousState, atkFacing, soundImpulse);
     }
 
     // 3. Traversal overrides: climbing and swimming
     if (input.isClimbing) {
       this.stillDurationMs = 0;
+      this.clearIdleVariant();
       this.setState("climbing");
       return this.buildSnapshot(previousState, motion.facing, soundImpulse);
     }
 
     if (input.isSwimming) {
       this.stillDurationMs = 0;
+      this.clearIdleVariant();
       this.setState("swimming");
       return this.buildSnapshot(previousState, motion.facing, soundImpulse);
     }
 
-    // 4. Jump start sequence: mid-air double jump launches straight to takeoff
+    // 4. Jump start sequence: mid-air double jump plays flip sequence cleanly
     if (motion.justDoubleJumped) {
       this.stillDurationMs = 0;
-      this.transitionTo("jump_takeoff", 105);
+      this.clearIdleVariant();
+      this.transitionTo("double_jump_flip", 310);
       return this.buildSnapshot(previousState, motion.facing, soundImpulse);
     }
 
     if (motion.justJumped) {
       this.stillDurationMs = 0;
+      this.clearIdleVariant();
       this.transitionTo("jump_anticipation", 55);
       return this.buildSnapshot(previousState, motion.facing, soundImpulse);
     }
@@ -167,9 +222,10 @@ export class AnimationStateMachine {
       return this.buildSnapshot(previousState, motion.facing, soundImpulse);
     }
 
-    // 5. Landing detection: choose light vs heavy landing reaction
+    // 5. Landing detection: overrides double-jump flip cleanly on touchdown
     if (motion.justLanded) {
       this.stillDurationMs = 0;
+      this.clearIdleVariant();
       const isHeavy =
         motion.landingSpeed >= this.config.heavyLandingSpeedThreshold ||
         motion.fallDistance >= this.config.heavyLandingFallDistance;
@@ -178,6 +234,14 @@ export class AnimationStateMachine {
       } else {
         this.transitionTo("landing_light", 150);
       }
+      return this.buildSnapshot(previousState, motion.facing, soundImpulse);
+    }
+
+    if (
+      this.currentState === "double_jump_flip" &&
+      !motion.isGrounded &&
+      this.timedLockRemainingMs > 0
+    ) {
       return this.buildSnapshot(previousState, motion.facing, soundImpulse);
     }
 
@@ -200,42 +264,126 @@ export class AnimationStateMachine {
     // 6. Airborne states
     if (!motion.isGrounded) {
       this.stillDurationMs = 0;
+      this.clearIdleVariant();
       this.setState(motion.isFalling ? "falling" : "rising");
       return this.buildSnapshot(previousState, motion.facing, soundImpulse);
     }
 
-    // 7. Grounded locomotion: crawling, walking, running, idle -> breathing -> sleeping
+    // 7. Grounded locomotion: crawling, walking, running, idle -> personality idle / breathing -> sleeping
     if (input.isCrawling) {
       this.stillDurationMs = 0;
+      this.clearIdleVariant();
       this.setState("crawling");
       return this.buildSnapshot(previousState, motion.facing, soundImpulse);
     }
 
     if (absVx >= this.config.runSpeedThreshold) {
       this.stillDurationMs = 0;
+      this.clearIdleVariant();
       this.setState("running");
       return this.buildSnapshot(previousState, motion.facing, soundImpulse);
     }
 
     if (absVx >= this.config.walkSpeedThreshold) {
       this.stillDurationMs = 0;
+      this.clearIdleVariant();
       this.setState("walking");
       return this.buildSnapshot(previousState, motion.facing, soundImpulse);
     }
 
-    // Still on ground: progress idle -> breathing -> sleeping, with small idle movements
+    // Co-op safe-idle head pat & bashful reaction
+    if (input.headPatRequested) {
+      this.activeIdleVariant = "head_pat";
+      this.idleVariantRemainingMs = 900;
+      this.idleVariantCooldownMs = 6000;
+      this.setState("head_pat");
+      const patFacing: -1 | 1 =
+        input.partnerRelDir
+          ? input.partnerRelDir
+          : motion.facing;
+      return this.buildSnapshot(previousState, patFacing, soundImpulse);
+    }
+    if (input.headPatReactRequested) {
+      this.activeIdleVariant = "head_pat_react";
+      this.idleVariantRemainingMs = 950;
+      this.idleVariantCooldownMs = 6000;
+      this.setState("head_pat_react");
+      const reactFacing: -1 | 1 =
+        input.partnerRelDir
+          ? input.partnerRelDir
+          : motion.facing;
+      return this.buildSnapshot(previousState, reactFacing, soundImpulse);
+    }
+
+    // Still on ground: progress idle -> breathing -> sleeping, with personality idle accents
     this.stillDurationMs += dtMs;
     this.updateIdleMicroActions(dtMs);
 
+    if (this.activeIdleVariant && this.idleVariantRemainingMs > 0) {
+      this.idleVariantRemainingMs = Math.max(0, this.idleVariantRemainingMs - dtMs);
+      this.setState(this.activeIdleVariant);
+      if (this.idleVariantRemainingMs === 0) {
+        this.activeIdleVariant = null;
+      }
+      const facing =
+        this.currentState === "head_pat" || this.currentState === "head_pat_react"
+          ? input.partnerRelDir
+            ? input.partnerRelDir
+            : motion.facing
+          : motion.facing;
+      return this.buildSnapshot(previousState, facing, soundImpulse);
+    }
+
     if (this.stillDurationMs >= this.config.idleToSleepMs) {
+      this.clearIdleVariant();
       this.setState("sleeping");
     } else if (this.stillDurationMs >= this.config.idleToBreathingMs) {
+      this.idleVariantCooldownMs = Math.max(0, this.idleVariantCooldownMs - dtMs);
+      if (
+        this.stillDurationMs >= 2600 &&
+        this.stillDurationMs < this.config.idleToSleepMs - 1400 &&
+        this.idleVariantCooldownMs <= 0
+      ) {
+        const picked = this.pickIdlePersonalityVariant(Boolean(input.lowHealth));
+        if (picked) {
+          this.activeIdleVariant = picked;
+          this.lastIdleVariant = picked;
+          this.idleVariantRemainingMs = 1150;
+          this.idleVariantCooldownMs = 5400;
+          if (picked === "worried_idle") {
+            this.worriedCooldownMs = 13500;
+          }
+          this.setState(picked);
+          return this.buildSnapshot(previousState, motion.facing, soundImpulse);
+        }
+      }
       this.setState("breathing");
     } else {
       this.setState("idle");
     }
 
-    return this.buildSnapshot(previousState, motion.facing, soundImpulse);
+    const idleFacing: -1 | 1 =
+      this.microActionKind === "glance" &&
+      input.partnerRelDir
+        ? input.partnerRelDir
+        : motion.facing;
+    return this.buildSnapshot(previousState, idleFacing, soundImpulse);
+  }
+
+  private clearIdleVariant(): void {
+    this.activeIdleVariant = null;
+    this.idleVariantRemainingMs = 0;
+  }
+
+  private pickIdlePersonalityVariant(lowHealth: boolean): CharacterAnimState | null {
+    if (lowHealth && this.worriedCooldownMs <= 0) {
+      return "worried_idle";
+    }
+    const pool: CharacterAnimState[] = ["idle_stretch", "idle_yawn", "idle_confused"];
+    const filtered = pool.filter((v) => v !== this.lastIdleVariant);
+    const choices = filtered.length > 0 ? filtered : pool;
+    const idx = Math.floor(Math.random() * choices.length);
+    return choices[idx] ?? null;
   }
 
   private transitionTo(state: CharacterAnimState, lockMs: number): void {

@@ -33,6 +33,7 @@ function neutralPoseAnchors(): Record<CharacterAnimState, PoseAnchor> {
     running: NEUTRAL_ANCHOR,
     jump_anticipation: NEUTRAL_ANCHOR,
     jump_takeoff: NEUTRAL_ANCHOR,
+    double_jump_flip: NEUTRAL_ANCHOR,
     rising: NEUTRAL_ANCHOR,
     falling: NEUTRAL_ANCHOR,
     landing_light: NEUTRAL_ANCHOR,
@@ -43,11 +44,21 @@ function neutralPoseAnchors(): Record<CharacterAnimState, PoseAnchor> {
     hurt: NEUTRAL_ANCHOR,
     interaction: NEUTRAL_ANCHOR,
     sleeping: NEUTRAL_ANCHOR,
+    attack_left: NEUTRAL_ANCHOR,
+    attack_right: NEUTRAL_ANCHOR,
+    attack_up: NEUTRAL_ANCHOR,
+    attack_down: NEUTRAL_ANCHOR,
+    idle_stretch: NEUTRAL_ANCHOR,
+    idle_yawn: NEUTRAL_ANCHOR,
+    idle_confused: NEUTRAL_ANCHOR,
+    head_pat: NEUTRAL_ANCHOR,
+    head_pat_react: NEUTRAL_ANCHOR,
+    worried_idle: NEUTRAL_ANCHOR,
   };
 }
 
 /**
- * Shared animation manifest builder for extracted 39-frame 128x128 character sheets
+ * Shared animation manifest builder for extracted 70-frame 128x128 character sheets
  * (THE ASH-KIP and THE FROST-KIP) preserving original painted artwork.
  */
 function buildExtractedCharacterManifest(
@@ -58,6 +69,9 @@ function buildExtractedCharacterManifest(
   if (!scene.textures.exists(spritesheetKey)) {
     return ensurePlaceholderCharacterManifest(scene, characterId);
   }
+
+  const headPatFrames =
+    characterId === "character_a" ? [38, 1, 38] : [53, 3, 53];
 
   return {
     characterId,
@@ -74,6 +88,7 @@ function buildExtractedCharacterManifest(
       running: { state: "running", frames: [12, 13, 14, 15, 16, 17, 18], frameRate: 14, repeat: -1 },
       jump_anticipation: { state: "jump_anticipation", frames: [19], frameRate: 16, repeat: 0 },
       jump_takeoff: { state: "jump_takeoff", frames: [20], frameRate: 14, repeat: 0 },
+      double_jump_flip: { state: "double_jump_flip", frames: [39, 40, 41, 42, 43], frameRate: 16, repeat: 0 },
       rising: { state: "rising", frames: [21, 22], frameRate: 10, repeat: -1 },
       falling: { state: "falling", frames: [22, 21], frameRate: 7, repeat: -1 },
       landing_light: { state: "landing_light", frames: [19, 2], frameRate: 12, repeat: 0 },
@@ -84,6 +99,16 @@ function buildExtractedCharacterManifest(
       hurt: { state: "hurt", frames: [33, 34, 35], frameRate: 8, repeat: 0 },
       interaction: { state: "interaction", frames: [38, 1], frameRate: 5, repeat: 0 },
       sleeping: { state: "sleeping", frames: [37], frameRate: 2, repeat: -1 },
+      attack_up: { state: "attack_up", frames: [54, 55, 56, 57], frameRate: 18, repeat: 0 },
+      attack_down: { state: "attack_down", frames: [58, 59, 60, 61], frameRate: 18, repeat: 0 },
+      attack_left: { state: "attack_left", frames: [62, 63, 64, 65], frameRate: 18, repeat: 0 },
+      attack_right: { state: "attack_right", frames: [66, 67, 68, 69], frameRate: 18, repeat: 0 },
+      idle_yawn: { state: "idle_yawn", frames: [44, 45, 48, 0], frameRate: 4, repeat: 0 },
+      idle_stretch: { state: "idle_stretch", frames: [45, 46, 47, 48], frameRate: 4, repeat: 0 },
+      idle_confused: { state: "idle_confused", frames: [49, 50, 51, 52, 53], frameRate: 5, repeat: 0 },
+      head_pat: { state: "head_pat", frames: headPatFrames, frameRate: 4, repeat: 0 },
+      head_pat_react: { state: "head_pat_react", frames: [53, 3, 53], frameRate: 4, repeat: 0 },
+      worried_idle: { state: "worried_idle", frames: [49, 51, 52], frameRate: 4, repeat: 0 },
     },
     poseAnchors: neutralPoseAnchors(),
     attachments: [],
