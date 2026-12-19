@@ -17,7 +17,7 @@ import {
 } from "../combat/EchoClawFX";
 import { KeyboardInput, type SingleCharacterControls } from "../controls/KeyboardInput";
 import { spawnPebbleArcVisual, spawnSoundWaveVisual } from "../enemies/ListenerView";
-import type { RectBounds, RoomBlueprint } from "../levels/LevelTypes";
+import type { RectBounds, RoomBlueprint, WaterZoneSpec } from "../levels/LevelTypes";
 import { RoomManager, type LoadedRoom } from "../levels/RoomManager";
 import {
   TeamSession,
@@ -33,6 +33,7 @@ import {
 import {
   GameplaySync,
   type EchoClawDirection,
+  type EchoResonanceFeedbackKind,
   type ListenerState,
   type RoomTransitionPayload,
   type SyncedPlayerSnapshot,
@@ -45,12 +46,16 @@ import {
   STANDING_BODY_SIZE,
 } from "../physics/PlatformCollision";
 import { SettingsStore } from "../ui/SettingsStore";
+import { ShopOverlay } from "../ui/ShopOverlay";
+import { WorldDiscoveryStorage } from "../levels/WorldDiscoveryStorage";
 import { WorldMapOverlay } from "../ui/WorldMapOverlay";
+import { getShopCharmItem } from "../shop/ShopCatalog";
 
 type GameSceneData = {
   teamSession?: TeamSession;
   expedition?: ExpeditionStartedPayload;
   roomId?: string;
+  spawnKey?: string;
   localTwoPlayerTest?: boolean;
 };
 
@@ -95,6 +100,7 @@ export class GameScene extends Phaser.Scene {
   private teamSession: TeamSession | null = null;
   private expeditionData: ExpeditionStartedPayload | null = null;
   private currentRoomId = "room_01";
+  private initialSpawnKey = "default";
   private isRoomReady = false;
   private isTransitioning = false;
   private lastTransitionSeq = 0;
@@ -121,14 +127,23 @@ export class GameScene extends Phaser.Scene {
   private localDoorOpen = false;
   private localCheckpointId: string | null = null;
   private localDiscoveredSecrets = new Set<string>();
+  private localCollectedShards = new Set<string>();
+  private localSpentShards = 0;
+  private localPurchasedShopItems = new Set<string>();
   private localDiscoveredRegions = new Set<string>(["awakening"]);
   private localOpenedFlags = new Set<string>();
   private localOpenDoors = new Set<string>();
   private localActivatedShelters = new Set<string>();
   private localExploredTransitions = new Set<string>();
+  private lastSavedDiscoverySig = "";
   private localCaretakerLine = 0;
   private latestWorldSnapshot: WorldSnapshot | null = null;
   private worldMapOverlay: WorldMapOverlay | null = null;
+  private shopOverlay: ShopOverlay | null = null;
+  private latestDynamicHazards: Array<{
+    kind: "spikes" | "crushing_gate" | "rotating_blade" | "water_jet";
+    hitbox: RectBounds;
+  }> = [];
 
   // Stage 4 shared team health (5 hearts = 10 half-hearts), Echo meter, combat & personality timers
   private localSharedHalfHearts = 10;
@@ -137,6 +152,12 @@ export class GameScene extends Phaser.Scene {
   private localAttackCooldownBySlot: Record<1 | 2, number> = { 1: 0, 2: 0 };
   private localTrainingHits = 0;
   private localLastTrainingHitTime = 0;
+  private localTrainingById = new Map<string, { hits: number; lastHitTime: number }>();
+  private localResonanceAmberMs = 0;
+  private localResonanceCyanMs = 0;
+  private localResonanceFeedback: EchoResonanceFeedbackKind | null = null;
+  private localResonanceFeedbackSeq = 0;
+  private localTransitionLockMs = 0;
   private localLastCheckpointPos: {
     roomId: string;
     checkpointId: string | null;
@@ -160,6 +181,7 @@ export class GameScene extends Phaser.Scene {
   private hudHeartsEl: HTMLDivElement | null = null;
   private hudEchoFillEl: HTMLDivElement | null = null;
   private hudEchoValEl: HTMLSpanElement | null = null;
+  private hudShardsEl: HTMLSpanElement | null = null;
   private hudDevBadgeEl: HTMLSpanElement | null = null;
   private hudPromptEl: HTMLDivElement | null = null;
   private hudBannerEl: HTMLDivElement | null = null;
@@ -180,6 +202,7 @@ export class GameScene extends Phaser.Scene {
     this.expeditionData = data?.expedition ?? null;
     this.currentRoomId =
       data?.roomId ?? data?.expedition?.currentRoomId ?? "room_01";
+    this.initialSpawnKey = data?.spawnKey ?? "default";
     this.isRoomReady = false;
     this.isTransitioning = false;
     this.lastTransitionSeq = 0;
@@ -197,11 +220,19 @@ export class GameScene extends Phaser.Scene {
     this.localDoorOpen = false;
     this.localCheckpointId = null;
     this.localDiscoveredSecrets.clear();
-    this.localDiscoveredRegions = new Set<string>(["awakening"]);
+    this.localCollectedShards.clear();
+    this.localSpentShards = 0;
+    this.localPurchasedShopItems.clear();
+    const savedDiscovery = WorldDiscoveryStorage.load();
+    this.localDiscoveredRegions = new Set<string>([
+      "awakening",
+      ...savedDiscovery.discoveredRegions,
+    ]);
     this.localOpenedFlags.clear();
     this.localOpenDoors.clear();
-    this.localActivatedShelters.clear();
-    this.localExploredTransitions.clear();
+    this.localActivatedShelters = new Set<string>(savedDiscovery.activatedShelters);
+    this.localExploredTransitions = new Set<string>(savedDiscovery.exploredTransitions);
+    this.lastSavedDiscoverySig = "";
     this.latestWorldSnapshot = null;
     this.localCaretakerLine = 0;
     this.localSharedHalfHearts = 10;
@@ -210,6 +241,12 @@ export class GameScene extends Phaser.Scene {
     this.localAttackCooldownBySlot = { 1: 0, 2: 0 };
     this.localTrainingHits = 0;
     this.localLastTrainingHitTime = 0;
+    this.localTrainingById.clear();
+    this.localResonanceAmberMs = 0;
+    this.localResonanceCyanMs = 0;
+    this.localResonanceFeedback = null;
+    this.localResonanceFeedbackSeq = 0;
+    this.localTransitionLockMs = 0;
     this.localLastCheckpointPos = null;
     this.headPatCoordinator.reset();
     this.pendingHeadPatBySlot = { 1: null, 2: null };
@@ -232,6 +269,11 @@ export class GameScene extends Phaser.Scene {
     this.createHud("Loading...", isMultiplayer);
     this.worldMapOverlay = new WorldMapOverlay(() => {
       this.worldMapOverlay?.setOpen(false);
+    });
+    this.shopOverlay = new ShopOverlay({
+      parent: this.hudRoot ?? document.body,
+      onPurchase: (itemId) => this.handleShopPurchase(itemId),
+      onClose: () => this.shopOverlay?.close(),
     });
 
     void this.initializeWorld(isMultiplayer);
@@ -273,6 +315,14 @@ export class GameScene extends Phaser.Scene {
     );
 
     if (!this.isTransitioning) {
+      this.latestDynamicHazards = activeRoom.trapsView.update(
+        delta,
+        [
+          localSprite,
+          this.soloSecondaryActor ? this.soloSecondaryActor.controller.getSprite() : null,
+        ],
+        Boolean(this.gameplaySync)
+      );
       this.followCamera.update(
         delta,
         focusBody?.velocity.x ?? 0,
@@ -300,6 +350,9 @@ export class GameScene extends Phaser.Scene {
         );
       }
     }
+    if (this.localTransitionLockMs > 0) {
+      this.localTransitionLockMs = Math.max(0, this.localTransitionLockMs - delta);
+    }
 
     if (this.gameplaySync) {
       this.updateMultiplayerFrame(delta, activeRoom);
@@ -315,7 +368,7 @@ export class GameScene extends Phaser.Scene {
     }
 
     const bp = loaded.blueprint;
-    const defaultSpawn = bp.spawns.default;
+    const defaultSpawn = bp.spawns[this.initialSpawnKey] ?? bp.spawns.default;
     if (this.hudHeaderTitleEl) {
       this.hudHeaderTitleEl.textContent = bp.title;
     }
@@ -377,11 +430,33 @@ export class GameScene extends Phaser.Scene {
               active.blueprint.npc.x,
               listenerX ?? active.blueprint.npc.x
             );
+          } else if (effect === "echo_nest_heal" && active?.blueprint.crystal) {
+            GameSoundEffects.playEchoNestRest(
+              active.blueprint.crystal.x,
+              listenerX ?? active.blueprint.crystal.x
+            );
           } else if (effect === "lever_pulled") {
             this.showBanner("Ancient Mechanism Activated");
           } else if (effect === "shortcut_opened") {
             this.showBanner("Shortcut Opened");
           }
+        },
+        onShopOpened: (payload) => {
+          const active = this.roomManager.getActiveRoom();
+          const listenerX = this.localActor?.controller.getSprite().x;
+          active?.triggerInteractionEffect("shop_open", listenerX);
+          if (active?.blueprint.npc) {
+            GameSoundEffects.playCaretakerChime(
+              active.blueprint.npc.x,
+              listenerX ?? active.blueprint.npc.x
+            );
+          }
+          const npcId = active?.blueprint.npc?.id;
+          this.shopOverlay?.open(
+            this.latestWorldSnapshot,
+            payload.greeting,
+            npcId === "r5_shopkeeper" ? "archives" : "sanctuary"
+          );
         },
         onCheckpointActivated: () => {
           const listenerX = this.localActor?.controller.getSprite().x ?? 0;
@@ -390,6 +465,11 @@ export class GameScene extends Phaser.Scene {
         },
         onSecretDiscovered: () => {
           this.showBanner("Secret Path Discovered");
+        },
+        onEchoShardCollected: (evt) => {
+          this.showBanner(
+            `Echo Shard Collected! (${evt.collectedCount} / ${evt.roomShardCount})`
+          );
         },
         onRoomTransition: (payload) => {
           void this.handleServerRoomTransition(payload);
@@ -478,23 +558,41 @@ export class GameScene extends Phaser.Scene {
           this.showDisconnectOverlay();
         },
       });
+      if (WorldDiscoveryStorage.hasSavedProgress()) {
+        this.gameplaySync.sendRestoreDiscovery(WorldDiscoveryStorage.load());
+      }
     } else {
+      const urlParams = new URLSearchParams(window.location.search);
+      const qx = Number(urlParams.get("testX"));
+      const qy = Number(urlParams.get("testY"));
+      const hasCustomSpawn =
+        Number.isFinite(qx) &&
+        Number.isFinite(qy) &&
+        qx > 60 &&
+        qx < bp.worldWidth - 60 &&
+        qy > 60 &&
+        qy < bp.worldHeight - 40;
+      const sxA = hasCustomSpawn ? qx : defaultSpawn.spawnA.x;
+      const syA = hasCustomSpawn ? qy : defaultSpawn.spawnA.y;
+      const sxB = hasCustomSpawn ? Math.min(bp.worldWidth - 80, qx + 58) : defaultSpawn.spawnB.x;
+      const syB = hasCustomSpawn ? qy : defaultSpawn.spawnB.y;
       this.localActor = this.createLocalActor(
         "character_a",
         1,
-        defaultSpawn.spawnA.x,
-        defaultSpawn.spawnA.y,
+        sxA,
+        syA,
         0x38bdf8
       );
       this.soloSecondaryActor = this.createLocalActor(
         "character_b",
         2,
-        defaultSpawn.spawnB.x,
-        defaultSpawn.spawnB.y,
+        sxB,
+        syB,
         0x2dd4bf
       );
       this.followCamera.follow(this.localActor.controller.getSprite(), true);
       this.localDiscoveredRegions.add(bp.regionId ?? bp.roomId);
+      this.persistDiscovery();
       if (this.soloSecondaryActor) {
         this.updateLocalCoopWorld(loaded, this.localActor, this.soloSecondaryActor);
       }
@@ -538,8 +636,10 @@ export class GameScene extends Phaser.Scene {
 
     this.isTransitioning = true;
     this.lastTransitionSeq = payload.transitionSeq;
+    this.shopOverlay?.close();
 
     try {
+      GameSoundEffects.playShopDoor();
       await this.fadeCameraOut(240);
       if (!this.scene.isActive()) {
         return;
@@ -602,6 +702,8 @@ export class GameScene extends Phaser.Scene {
       this.hudHeaderTitleEl.textContent = snapshot.roomTitle;
     }
 
+    const prevPurchasedCount =
+      this.latestWorldSnapshot?.shopState?.purchasedIds?.length ?? 0;
     this.latestWorldSnapshot = snapshot;
     if (snapshot.sharedHealth) {
       this.localSharedHalfHearts = snapshot.sharedHealth.currentHalfHearts;
@@ -609,11 +711,26 @@ export class GameScene extends Phaser.Scene {
     if (snapshot.echoMeter) {
       this.localEchoMeter = snapshot.echoMeter.current;
     }
+    if (
+      prevPurchasedCount >= 0 &&
+      snapshot.shopState &&
+      snapshot.shopState.purchasedIds.length > prevPurchasedCount
+    ) {
+      GameSoundEffects.playShopPurchase();
+    }
     this.updateVitalsHud();
+    this.persistDiscovery(
+      snapshot.worldState.discoveredRegions,
+      snapshot.worldState.exploredTransitions,
+      snapshot.worldState.activatedShelters
+    );
     const localX = this.localActor?.controller.getSprite().x;
     this.roomManager.applySnapshot(snapshot, localX);
     if (this.worldMapOverlay?.isOpen()) {
       this.worldMapOverlay.render(snapshot);
+    }
+    if (this.shopOverlay?.isOpen()) {
+      this.shopOverlay.render(snapshot);
     }
 
     if (snapshot.listener) {
@@ -699,12 +816,18 @@ export class GameScene extends Phaser.Scene {
 
     const bp = activeRoom.blueprint;
     const rawControls = this.keyboardInput.readAll();
-    const mapWasOpen = Boolean(this.worldMapOverlay?.isOpen());
-    if (rawControls.mapTogglePressed || (mapWasOpen && rawControls.mapClosePressed)) {
-      this.toggleWorldMap();
+    const shopWasOpen = Boolean(this.shopOverlay?.isOpen());
+    if (shopWasOpen && rawControls.mapClosePressed) {
+      this.shopOverlay?.close();
+    } else {
+      const mapWasOpen = Boolean(this.worldMapOverlay?.isOpen());
+      if (rawControls.mapTogglePressed || (mapWasOpen && rawControls.mapClosePressed)) {
+        this.toggleWorldMap();
+      }
     }
-    const mapOpen = Boolean(this.worldMapOverlay?.isOpen());
-    const controls = mapOpen
+    const modalOpen =
+      Boolean(this.worldMapOverlay?.isOpen()) || Boolean(this.shopOverlay?.isOpen());
+    const controls = modalOpen
       ? {
           movement: IDLE_INPUT,
           verticalMove: 0 as const,
@@ -723,7 +846,8 @@ export class GameScene extends Phaser.Scene {
       : rawControls;
     const sprite = this.localActor.controller.getSprite();
 
-    const inWater = this.isInsideAnyZone(sprite.x, sprite.y - 20, bp.waterZones);
+    const activeFlags = this.getActiveWorldFlags();
+    const inWater = this.isInsideWaterZone(sprite.x, sprite.y - 20, bp, activeFlags);
     this.updateActorClimbState(
       this.localActor,
       controls.verticalMove,
@@ -749,6 +873,7 @@ export class GameScene extends Phaser.Scene {
       ...controls.movement,
       environmentMode: envMode,
     });
+    this.applyCurrentZoneForce(sprite, bp, activeFlags, delta);
 
     const surface = this.detectSurface(sprite.x, sprite.y, bp);
     if (!this.localActor.wasInWater && inWater) {
@@ -827,7 +952,7 @@ export class GameScene extends Phaser.Scene {
         : 0;
 
     // Live proximity diagnostic for online co-op (actual pat trigger comes cleanly from server coop_head_pat)
-    if (this.remotePartner && this.remotePartner.target?.connected && !mapOpen) {
+    if (this.remotePartner && this.remotePartner.target?.connected && !modalOpen) {
       const localBody = sprite.body as Phaser.Physics.Arcade.Body | null;
       const localBusy =
         this.localActor.isClimbing ||
@@ -908,10 +1033,7 @@ export class GameScene extends Phaser.Scene {
       this.localActor.lastSafePos = { x: sprite.x, y: sprite.y - 8 };
     }
     if (sprite.y > bp.pitThresholdY) {
-      this.localActor.controller.resetPosition(
-        this.localActor.lastSafePos.x,
-        this.localActor.lastSafePos.y
-      );
+      this.recoverActorInsideRoom(this.localActor, bp);
     }
 
     this.gameplaySync.sendLocalState(delta, {
@@ -951,11 +1073,7 @@ export class GameScene extends Phaser.Scene {
       this.localActor.lastSafePos = { x: sprite.x, y: sprite.y - 8 };
     }
     if (sprite.y > bp.pitThresholdY) {
-      this.applyStandingHitbox(this.localActor);
-      this.localActor.controller.resetPosition(
-        this.localActor.lastSafePos.x,
-        this.localActor.lastSafePos.y
-      );
+      this.recoverActorInsideRoom(this.localActor, bp);
     }
 
     const snapWs = this.latestWorldSnapshot?.worldState;
@@ -981,11 +1099,17 @@ export class GameScene extends Phaser.Scene {
 
     if (useDualKeyboard && this.soloSecondaryActor) {
       const dual = this.keyboardInput.readLocalTwoPlayer();
-      const mapWasOpen = Boolean(this.worldMapOverlay?.isOpen());
-      if (dual.mapTogglePressed || (mapWasOpen && dual.mapClosePressed)) {
-        this.toggleWorldMap();
+      const shopWasOpen = Boolean(this.shopOverlay?.isOpen());
+      if (shopWasOpen && dual.mapClosePressed) {
+        this.shopOverlay?.close();
+      } else {
+        const mapWasOpen = Boolean(this.worldMapOverlay?.isOpen());
+        if (dual.mapTogglePressed || (mapWasOpen && dual.mapClosePressed)) {
+          this.toggleWorldMap();
+        }
       }
-      const mapOpen = Boolean(this.worldMapOverlay?.isOpen());
+      const mapOpen =
+        Boolean(this.worldMapOverlay?.isOpen()) || Boolean(this.shopOverlay?.isOpen());
       const idleChar: SingleCharacterControls = {
         movement: IDLE_INPUT,
         verticalMove: 0,
@@ -1042,11 +1166,17 @@ export class GameScene extends Phaser.Scene {
     }
 
     const rawControls = this.keyboardInput.readAll();
-    const mapWasOpen = Boolean(this.worldMapOverlay?.isOpen());
-    if (rawControls.mapTogglePressed || (mapWasOpen && rawControls.mapClosePressed)) {
-      this.toggleWorldMap();
+    const shopWasOpen = Boolean(this.shopOverlay?.isOpen());
+    if (shopWasOpen && rawControls.mapClosePressed) {
+      this.shopOverlay?.close();
+    } else {
+      const mapWasOpen = Boolean(this.worldMapOverlay?.isOpen());
+      if (rawControls.mapTogglePressed || (mapWasOpen && rawControls.mapClosePressed)) {
+        this.toggleWorldMap();
+      }
     }
-    const mapOpen = Boolean(this.worldMapOverlay?.isOpen());
+    const mapOpen =
+      Boolean(this.worldMapOverlay?.isOpen()) || Boolean(this.shopOverlay?.isOpen());
     const controls = mapOpen
       ? {
           movement: IDLE_INPUT,
@@ -1148,7 +1278,8 @@ export class GameScene extends Phaser.Scene {
   ) {
     const bp = activeRoom.blueprint;
     const sprite = actor.controller.getSprite();
-    const inWater = this.isInsideAnyZone(sprite.x, sprite.y - 20, bp.waterZones);
+    const activeFlags = this.localOpenedFlags;
+    const inWater = this.isInsideWaterZone(sprite.x, sprite.y - 20, bp, activeFlags);
     const wantsJumpOffClimb =
       ctrl.jumpOffClimbPressed ??
       (ctrl.movement.moveX !== 0 && ctrl.movement.jumpPressed);
@@ -1160,10 +1291,12 @@ export class GameScene extends Phaser.Scene {
     );
 
     const nearCrystal = bp.crystal
-      ? Math.hypot(sprite.x - bp.crystal.x, sprite.y - bp.crystal.y) <= 95
+      ? Math.hypot(sprite.x - bp.crystal.x, sprite.y - bp.crystal.y) <= 135
       : false;
+    const npcRadius =
+      bp.npc?.id === "r2_shopkeeper" || bp.npc?.id === "r5_shopkeeper" ? 185 : 155;
     const nearNpc = bp.npc
-      ? Math.hypot(sprite.x - bp.npc.x, sprite.y - bp.npc.y) <= 115
+      ? Math.hypot(sprite.x - bp.npc.x, sprite.y - bp.npc.y) <= npcRadius
       : false;
     const nearLever = (bp.levers ?? []).find(
       (lv) =>
@@ -1171,21 +1304,45 @@ export class GameScene extends Phaser.Scene {
         Math.abs(sprite.x - lv.x) <= 72 &&
         Math.abs(sprite.y - lv.y) <= 85
     );
+    const nearGearSwitch = (bp.gearSwitches ?? []).find(
+      (gs) => Math.hypot(sprite.x - gs.x, sprite.y - gs.y) <= 95
+    );
     const nearShortcut = (bp.shortcutWalls ?? []).find(
       (sw) =>
-        sw.kind !== "gate" &&
+        (sw.kind === "breakable" || sw.kind === "root_barrier") &&
         !this.localOpenedFlags.has(sw.flagId) &&
         Math.abs(sprite.x - sw.x) <= 92 &&
         sprite.y >= sw.y - 24 &&
         sprite.y <= sw.y + sw.height + 28
     );
+    const nearInteractDoor =
+      this.localTransitionLockMs <= 0
+        ? bp.transitions.find(
+            (t) =>
+              t.triggerMode === "interact" &&
+              (!t.requiresDoor || this.localDoorOpen) &&
+              (!t.requiredFlag || this.localOpenedFlags.has(t.requiredFlag)) &&
+              Math.abs(sprite.x - t.x) <= t.width * 0.7 &&
+              sprite.y >= t.y - 12 &&
+              sprite.y <= t.y + t.height + 24
+          )
+        : undefined;
 
     const triggerInteract = Boolean(
-      ctrl.interactPressed && (nearCrystal || nearNpc || nearLever || nearShortcut)
+      ctrl.interactPressed &&
+        (nearCrystal || nearNpc || nearLever || nearGearSwitch || nearShortcut || nearInteractDoor)
     );
 
     if (triggerInteract) {
-      if (nearShortcut) {
+      if (nearInteractDoor) {
+        GameSoundEffects.playShopDoor();
+        this.localExploredTransitions.add(`${bp.roomId}:${nearInteractDoor.id}`);
+        this.persistDiscovery();
+        void this.transitionLocalRoom(
+          nearInteractDoor.targetRoomId,
+          nearInteractDoor.targetSpawnKey
+        );
+      } else if (nearShortcut) {
         const sideOk =
           !nearShortcut.openFromSide ||
           nearShortcut.openFromSide === "any" ||
@@ -1204,24 +1361,72 @@ export class GameScene extends Phaser.Scene {
         this.localOpenedFlags.add(nearLever.flagId);
         activeRoom.triggerInteractionEffect("lever_pulled", sprite.x);
         this.showBanner("Ancient Lever Pulled!");
-      } else if (nearNpc && bp.npc) {
-        activeRoom.triggerInteractionEffect("npc_talk", sprite.x);
-        GameSoundEffects.playCaretakerChime(bp.npc.x, sprite.x);
-        const lines = [
-          "Rest beneath the amber lantern, little wanderers.",
-          "Some paths drop back to earlier depths or open shortcuts.",
-          "Look for levers and fractured stone barriers ahead.",
-        ];
-        this.showBanner(
-          `${bp.npc.name}: "${lines[this.localCaretakerLine % lines.length]}"`
+      } else if (nearGearSwitch) {
+        activeRoom.trapsView.triggerGearSwitchLocal(
+          nearGearSwitch.flagId,
+          nearGearSwitch.timedDurationMs ?? 11000
         );
-        this.localCaretakerLine += 1;
-      } else if (nearCrystal) {
-        activeRoom.triggerInteractionEffect("crystal_pulse", sprite.x);
+        GameSoundEffects.playCrystalPulse(nearGearSwitch.x, sprite.x);
+        this.showBanner("Mechanism Gear Cranked — Crushing Gate Paused!");
+      } else if (nearNpc && bp.npc) {
+        if (bp.npc.id === "r2_shopkeeper" || bp.npc.id === "r5_shopkeeper") {
+          activeRoom.triggerInteractionEffect("shop_open", sprite.x);
+          GameSoundEffects.playCaretakerChime(bp.npc.x, sprite.x);
+          this.shopOverlay?.open(
+            this.latestWorldSnapshot,
+            undefined,
+            bp.npc.id === "r5_shopkeeper" ? "archives" : "sanctuary"
+          );
+        } else {
+          activeRoom.triggerInteractionEffect("npc_talk", sprite.x);
+          GameSoundEffects.playCaretakerChime(bp.npc.x, sprite.x);
+          const lines = bp.isShelter
+            ? [
+                "Rest beside the Echo Nest below, little Kips. Its crystal remembers your warmth.",
+                "Hone your Echo Claw against the amber and cyan targets before venturing deeper.",
+                "High above on the eastern terrace lies Bramble's Curio Shop and two Resonance Crystals — though the lower passage remains open.",
+              ]
+            : [
+                "Rest beneath the amber lantern, little wanderers.",
+                "Some paths drop back to earlier depths or open shortcuts.",
+                "Look for levers and fractured stone barriers ahead.",
+              ];
+          this.showBanner(
+            `${bp.npc.name}: "${lines[this.localCaretakerLine % lines.length]}"`
+          );
+          this.localCaretakerLine += 1;
+        }
+      } else if (nearCrystal && bp.crystal) {
+        if (bp.isShelter) {
+          this.localSharedHalfHearts = 10;
+          const nestCp = bp.checkpoints[0];
+          if (nestCp) {
+            this.localCheckpointId = nestCp.id;
+            this.localLastCheckpointPos = {
+              roomId: bp.roomId,
+              checkpointId: nestCp.id,
+              spawnA: { x: nestCp.x - 36, y: nestCp.y },
+              spawnB: { x: nestCp.x + 36, y: nestCp.y },
+            };
+            this.localActivatedShelters.add(bp.regionId ?? bp.roomId);
+          }
+          activeRoom.triggerInteractionEffect("echo_nest_heal", sprite.x);
+          GameSoundEffects.playEchoNestRest(bp.crystal.x, sprite.x);
+          this.showBanner("Rested at the Echo Nest — Team Health & Checkpoint Restored!");
+        } else {
+          activeRoom.triggerInteractionEffect("crystal_pulse", sprite.x);
+        }
       }
     }
 
-    const wantsCrouch = ctrl.crouchHeld && !nearCrystal && !nearNpc && !nearLever && !nearShortcut;
+    const wantsCrouch =
+      ctrl.crouchHeld &&
+      !nearCrystal &&
+      !nearNpc &&
+      !nearLever &&
+      !nearGearSwitch &&
+      !nearShortcut &&
+      !nearInteractDoor;
     const effectiveCrawling = this.updateActorCrawlHitbox(
       actor,
       wantsCrouch,
@@ -1258,27 +1463,105 @@ export class GameScene extends Phaser.Scene {
       const hitbox = computeLocalClawHitbox(sprite.x, sprite.y, dir, curFacing);
       const hits: Array<{ x: number; y: number }> = [];
 
-      if (bp.trainingTarget) {
+      const dummies =
+        bp.trainingTargets ??
+        (bp.trainingTarget ? [bp.trainingTarget] : []);
+      for (const dummy of dummies) {
         const dummyBox = {
-          left: bp.trainingTarget.x - 28,
-          top: bp.trainingTarget.y - 74,
+          left: dummy.x - 28,
+          top: dummy.y - 74,
           width: 56,
           height: 74,
         };
         if (combatRectsOverlap(hitbox, dummyBox)) {
+          const now = Date.now();
+          const prev = this.localTrainingById.get(dummy.id) ?? { hits: 0, lastHitTime: 0 };
+          this.localTrainingById.set(dummy.id, { hits: prev.hits + 1, lastHitTime: now });
           this.localTrainingHits += 1;
-          this.localLastTrainingHitTime = Date.now();
+          this.localLastTrainingHitTime = now;
           this.localEchoMeter = Math.min(100, this.localEchoMeter + 12);
-          hits.push({ x: bp.trainingTarget.x, y: bp.trainingTarget.y - 36 });
+          hits.push({ x: dummy.x, y: dummy.y - 36 });
           activeRoom.objectsView.triggerTrainingHit(
-            isAmber ? 0xfbbf24 : 0x67e8f9
+            isAmber ? 0xfbbf24 : 0x67e8f9,
+            dummy.id
           );
-          GameSoundEffects.playClawHit(isAmber, bp.trainingTarget.x, sprite.x);
+          GameSoundEffects.playClawHit(isAmber, dummy.x, sprite.x);
+        }
+      }
+
+      const resonance = bp.echoResonancePuzzle;
+      if (resonance && !this.localOpenedFlags.has(resonance.flagId)) {
+        const amberBox = {
+          left: resonance.amberCrystal.x - 32,
+          top: resonance.amberCrystal.y - 78,
+          width: 64,
+          height: 78,
+        };
+        const cyanBox = {
+          left: resonance.cyanCrystal.x - 32,
+          top: resonance.cyanCrystal.y - 78,
+          width: 64,
+          height: 78,
+        };
+
+        if (combatRectsOverlap(hitbox, amberBox)) {
+          if (actor.id === "character_a") {
+            hits.push({ x: resonance.amberCrystal.x, y: resonance.amberCrystal.y - 38 });
+            this.localResonanceAmberMs = resonance.syncWindowMs;
+            if (this.localResonanceCyanMs > 0) {
+              this.localResonanceAmberMs = 0;
+              this.localResonanceCyanMs = 0;
+              this.localResonanceFeedback = "solved";
+              this.localResonanceFeedbackSeq += 1;
+              this.localOpenedFlags.add(resonance.flagId);
+              this.localEchoMeter = Math.min(100, this.localEchoMeter + 35);
+              this.localSharedHalfHearts = 10;
+              this.showBanner(
+                "ECHO RESONANCE AWAKENED! Sanctuary Relic Vault Unsealed (+35 Echo & Restored)"
+              );
+            } else {
+              this.localResonanceFeedback = "amber_armed";
+              this.localResonanceFeedbackSeq += 1;
+            }
+          } else {
+            this.localResonanceFeedback = "wrong_character";
+            this.localResonanceFeedbackSeq += 1;
+            this.showBanner("Amber Crystal answers Ash-Kip's Echo Claw!");
+          }
+        }
+
+        if (
+          !this.localOpenedFlags.has(resonance.flagId) &&
+          combatRectsOverlap(hitbox, cyanBox)
+        ) {
+          if (actor.id === "character_b") {
+            hits.push({ x: resonance.cyanCrystal.x, y: resonance.cyanCrystal.y - 38 });
+            this.localResonanceCyanMs = resonance.syncWindowMs;
+            if (this.localResonanceAmberMs > 0) {
+              this.localResonanceAmberMs = 0;
+              this.localResonanceCyanMs = 0;
+              this.localResonanceFeedback = "solved";
+              this.localResonanceFeedbackSeq += 1;
+              this.localOpenedFlags.add(resonance.flagId);
+              this.localEchoMeter = Math.min(100, this.localEchoMeter + 35);
+              this.localSharedHalfHearts = 10;
+              this.showBanner(
+                "ECHO RESONANCE AWAKENED! Sanctuary Relic Vault Unsealed (+35 Echo & Restored)"
+              );
+            } else {
+              this.localResonanceFeedback = "cyan_armed";
+              this.localResonanceFeedbackSeq += 1;
+            }
+          } else {
+            this.localResonanceFeedback = "wrong_character";
+            this.localResonanceFeedbackSeq += 1;
+            this.showBanner("Cyan Crystal answers Frost-Kip's Echo Claw!");
+          }
         }
       }
 
       for (const sw of bp.shortcutWalls ?? []) {
-        if (sw.kind === "gate" || this.localOpenedFlags.has(sw.flagId)) {
+        if ((sw.kind !== "breakable" && sw.kind !== "root_barrier") || this.localOpenedFlags.has(sw.flagId)) {
           continue;
         }
         const wallBox = {
@@ -1303,6 +1586,23 @@ export class GameScene extends Phaser.Scene {
         }
       }
 
+      const hitGear = activeRoom.trapsView.checkEchoClawGearSwitch({
+        x: hitbox.left,
+        y: hitbox.top,
+        width: hitbox.width,
+        height: hitbox.height,
+      });
+      if (hitGear) {
+        activeRoom.trapsView.triggerGearSwitchLocal(
+          hitGear.flagId,
+          hitGear.timedDurationMs ?? 11000
+        );
+        this.localEchoMeter = Math.min(100, this.localEchoMeter + 8);
+        this.showBanner("Mechanism Gear Cranked — Crushing Gate Paused!");
+        hits.push({ x: hitGear.x, y: hitGear.y - 36 });
+        GameSoundEffects.playClawHit(isAmber, hitGear.x, sprite.x);
+      }
+
       spawnEchoClawSlashFX(this, actor.id, sprite.x, sprite.y, dir, hits);
     }
 
@@ -1310,6 +1610,7 @@ export class GameScene extends Phaser.Scene {
       ...ctrl.movement,
       environmentMode: envMode,
     });
+    this.applyCurrentZoneForce(sprite, bp, activeFlags, delta);
     actor.lastFacing = motion.facing;
 
     const surface = this.detectSurface(sprite.x, sprite.y, bp);
@@ -1372,8 +1673,7 @@ export class GameScene extends Phaser.Scene {
       actor.lastSafePos = { x: sprite.x, y: sprite.y - 8 };
     }
     if (sprite.y > bp.pitThresholdY) {
-      this.applyStandingHitbox(actor);
-      actor.controller.resetPosition(actor.lastSafePos.x, actor.lastSafePos.y);
+      this.recoverActorInsideRoom(actor, bp);
     }
 
     return animState;
@@ -1389,9 +1689,44 @@ export class GameScene extends Phaser.Scene {
     const s1 = p1.controller.getSprite();
     const s2 = p2.controller.getSprite();
 
+    // Optional Echo Resonance window countdown in Local 2P
+    const resPuzzle = bp.echoResonancePuzzle;
+    if (resPuzzle && !this.localOpenedFlags.has(resPuzzle.flagId)) {
+      const hadAmber = this.localResonanceAmberMs > 0;
+      const hadCyan = this.localResonanceCyanMs > 0;
+      if (hadAmber) {
+        this.localResonanceAmberMs = Math.max(0, this.localResonanceAmberMs - _deltaMs);
+      }
+      if (hadCyan) {
+        this.localResonanceCyanMs = Math.max(0, this.localResonanceCyanMs - _deltaMs);
+      }
+      if (
+        (hadAmber && this.localResonanceAmberMs <= 0) ||
+        (hadCyan && this.localResonanceCyanMs <= 0)
+      ) {
+        this.localResonanceAmberMs = 0;
+        this.localResonanceCyanMs = 0;
+        this.localResonanceFeedback = "missed";
+        this.localResonanceFeedbackSeq += 1;
+        this.showBanner(
+          "Echo Resonance faded — strike both Amber and Cyan crystals together!"
+        );
+      }
+    }
+
     // Check hazards in Local 2P Test (shared 5-heart team pool + dev invuln toggle)
-    if (this.localHurtCooldownMs <= 0 && bp.hazards.length > 0) {
-      for (const hz of bp.hazards) {
+    const allHazards = [
+      ...bp.hazards.map((hz) => ({ kind: hz.kind, x: hz.x, y: hz.y, width: hz.width, height: hz.height })),
+      ...this.latestDynamicHazards.map((dh) => ({
+        kind: dh.kind,
+        x: dh.hitbox.x,
+        y: dh.hitbox.y,
+        width: dh.hitbox.width,
+        height: dh.hitbox.height,
+      })),
+    ];
+    if (this.localHurtCooldownMs <= 0 && allHazards.length > 0) {
+      for (const hz of allHazards) {
         const hitP1 =
           s1.x >= hz.x &&
           s1.x <= hz.x + hz.width &&
@@ -1443,35 +1778,75 @@ export class GameScene extends Phaser.Scene {
     const pB = bp.plates[1] ?? null;
     const plateA = pA ? onPlate(s1.x, s1.y, pA) || onPlate(s2.x, s2.y, pA) : false;
     const plateB = pB ? onPlate(s1.x, s1.y, pB) || onPlate(s2.x, s2.y, pB) : false;
-    if (pA && pB && plateA && plateB && !this.localDoorOpen) {
+    if (pA && pB && plateA && plateB && bp.door && !this.localDoorOpen) {
       this.localDoorOpen = true;
       this.localOpenDoors.add(bp.roomId);
       this.showBanner("Ancient Seal Unlatched!");
+    } else if (pA && pB && plateA && plateB && !bp.door) {
+      const target =
+        bp.roomId === "room_03"
+          ? {
+              flag: "shortcut_passage_east",
+              banner: "Ancient Pressure Plates Aligned — Eastern Passage Unsealed!",
+            }
+          : bp.roomId === "room_05"
+          ? {
+              flag: "shortcut_archives_siphon_door",
+              banner: "Siphon Twin Plates Aligned — Archive Floodgate Opened!",
+            }
+          : bp.roomId === "room_06"
+          ? {
+              flag: "shortcut_canopy_east_gate",
+              banner: "Shattered Canopy Twin Seals Aligned — Sanctum Bridge & Golden Gate Unsealed!",
+            }
+          : null;
+      if (target && !this.localOpenedFlags.has(target.flag)) {
+        this.localOpenedFlags.add(target.flag);
+        activeRoom.triggerInteractionEffect("shortcut_opened", s1.x);
+        this.showBanner(target.banner);
+      }
     }
 
     const regionId = bp.regionId ?? bp.roomId;
     this.localDiscoveredRegions.add(regionId);
 
     for (const cp of bp.checkpoints) {
-      if (this.localCheckpointId === cp.id) {
+      const touched =
+        (Math.abs(s1.x - cp.x) <= 52 && Math.abs(s1.y - cp.y) <= 58) ||
+        (Math.abs(s2.x - cp.x) <= 52 && Math.abs(s2.y - cp.y) <= 58);
+      if (!touched) {
         continue;
       }
-      if (
-        (Math.abs(s1.x - cp.x) <= 44 && Math.abs(s1.y - cp.y) <= 54) ||
-        (Math.abs(s2.x - cp.x) <= 44 && Math.abs(s2.y - cp.y) <= 54)
-      ) {
-        this.localCheckpointId = cp.id;
-        this.localLastCheckpointPos = {
-          roomId: bp.roomId,
-          checkpointId: cp.id,
-          spawnA: { x: cp.x - 28, y: cp.y },
-          spawnB: { x: cp.x + 28, y: cp.y },
-        };
-        if (bp.isShelter) {
-          this.localActivatedShelters.add(regionId);
-        }
+      const needsHeal = Boolean(bp.isShelter) && this.localSharedHalfHearts < 10;
+      const alreadyLit = this.localCheckpointId === cp.id;
+      if (alreadyLit && !needsHeal) {
+        continue;
+      }
+      this.localCheckpointId = cp.id;
+      this.localLastCheckpointPos = {
+        roomId: bp.roomId,
+        checkpointId: cp.id,
+        spawnA: { x: cp.x - 36, y: cp.y },
+        spawnB: { x: cp.x + 36, y: cp.y },
+      };
+      if (bp.isShelter || bp.roomId === "room_01") {
+        this.localSharedHalfHearts = 10;
+      }
+      if (bp.isShelter) {
+        this.localActivatedShelters.add(regionId);
+        this.persistDiscovery();
+      }
+      if (!alreadyLit) {
         GameSoundEffects.playCheckpointLit(cp.x, s1.x);
-        this.showBanner("Sanctuary Checkpoint Lit");
+        this.showBanner(
+          bp.isShelter || bp.roomId === "room_01"
+            ? "Echo Nest Lit & Restored"
+            : "Sanctuary Checkpoint Lit"
+        );
+      } else if (needsHeal) {
+        activeRoom.triggerInteractionEffect("echo_nest_heal", s1.x);
+        GameSoundEffects.playEchoNestRest(cp.x, s1.x);
+        this.showBanner("Echo Nest Warmth Restored Team Health!");
       }
     }
 
@@ -1490,6 +1865,26 @@ export class GameScene extends Phaser.Scene {
       }
     }
 
+    const roomShards = bp.echoShards ?? [];
+    for (const shard of roomShards) {
+      if (this.localCollectedShards.has(shard.id)) {
+        continue;
+      }
+      const touched =
+        Math.hypot(s1.x - shard.x, s1.y - 24 - shard.y) <= 44 ||
+        Math.hypot(s2.x - shard.x, s2.y - 24 - shard.y) <= 44;
+      if (touched) {
+        this.localCollectedShards.add(shard.id);
+        this.localEchoMeter = Math.min(100, this.localEchoMeter + 10);
+        const roomCollectedCount = roomShards.filter((sh) =>
+          this.localCollectedShards.has(sh.id)
+        ).length;
+        this.showBanner(
+          `Echo Shard Collected! (${roomCollectedCount} / ${roomShards.length})`
+        );
+      }
+    }
+
     const exitTr = bp.transitions.find((t) => t.id === "exit_portal");
     const inPortal = (
       sx: number,
@@ -1498,7 +1893,7 @@ export class GameScene extends Phaser.Scene {
     ) => Math.abs(sx - t.x) <= t.width * 0.65 && sy >= t.y && sy <= t.y + t.height + 24;
 
     const demoSummitComplete =
-      bp.order === 11 &&
+      bp.order === 13 &&
       Math.abs(s1.x - 2240) <= 130 &&
       Math.abs(s1.y - 560) <= 95 &&
       Math.abs(s2.x - 2240) <= 130 &&
@@ -1525,6 +1920,7 @@ export class GameScene extends Phaser.Scene {
           slot: 1,
           sessionId: "local_p1",
           characterId: p1.id,
+          roomId: bp.roomId,
           connected: true,
           reconnecting: false,
           x: s1.x,
@@ -1552,6 +1948,7 @@ export class GameScene extends Phaser.Scene {
           slot: 2,
           sessionId: "local_p2",
           characterId: p2.id,
+          roomId: bp.roomId,
           connected: true,
           reconnecting: false,
           x: s2.x,
@@ -1590,6 +1987,7 @@ export class GameScene extends Phaser.Scene {
         unlockedPassages: Array.from(this.localOpenedFlags),
         activatedShelters: Array.from(this.localActivatedShelters),
         discoveredSecrets: Array.from(this.localDiscoveredSecrets),
+        collectedShards: Array.from(this.localCollectedShards),
         worldChanges: Array.from(this.localOpenedFlags),
       },
       enemies: [],
@@ -1613,28 +2011,73 @@ export class GameScene extends Phaser.Scene {
             lastHitTime: this.localLastTrainingHitTime,
           }
         : null,
+      trainingTargets: (
+        bp.trainingTargets ?? (bp.trainingTarget ? [bp.trainingTarget] : [])
+      ).map((t) => {
+        const stat = this.localTrainingById.get(t.id);
+        return {
+          id: t.id,
+          characterId: t.characterId,
+          x: t.x,
+          y: t.y,
+          hits: stat?.hits ?? 0,
+          lastHitTime: stat?.lastHitTime ?? 0,
+        };
+      }),
+      echoResonance: bp.echoResonancePuzzle
+        ? {
+            solved: this.localOpenedFlags.has(bp.echoResonancePuzzle.flagId),
+            amberArmedMs: this.localResonanceAmberMs,
+            cyanArmedMs: this.localResonanceCyanMs,
+            syncWindowMs: bp.echoResonancePuzzle.syncWindowMs,
+            amberX: bp.echoResonancePuzzle.amberCrystal.x,
+            amberY: bp.echoResonancePuzzle.amberCrystal.y,
+            cyanX: bp.echoResonancePuzzle.cyanCrystal.x,
+            cyanY: bp.echoResonancePuzzle.cyanCrystal.y,
+            centerX: bp.echoResonancePuzzle.centerX,
+            centerY: bp.echoResonancePuzzle.centerY,
+            lastFeedback: this.localResonanceFeedback,
+            feedbackSeq: this.localResonanceFeedbackSeq,
+          }
+        : null,
       expeditionComplete: demoSummitComplete,
+      shopState: {
+        availableShards: Math.max(0, this.localCollectedShards.size - this.localSpentShards),
+        totalShardsCollected: this.localCollectedShards.size,
+        spentShards: this.localSpentShards,
+        purchasedIds: Array.from(this.localPurchasedShopItems),
+      },
     };
 
     this.latestWorldSnapshot = dummySnap;
     this.updateVitalsHud();
     activeRoom.objectsView.applySnapshot(dummySnap, s1.x);
+    activeRoom.onSnapshot?.(dummySnap);
     if (this.worldMapOverlay?.isOpen()) {
       this.worldMapOverlay.render(dummySnap);
     }
-    this.updateContextualPrompt(bp, s1.x, s1.y, this.localOpenedFlags, false, false);
+    if (this.shopOverlay?.isOpen()) {
+      this.shopOverlay.render(dummySnap);
+    }
+    this.updateContextualPrompt(bp, s1.x, s1.y, this.localOpenedFlags, false, false, s2.x, s2.y);
 
-    for (const tr of bp.transitions) {
-      if (tr.requiresDoor && !this.localDoorOpen) {
-        continue;
-      }
-      if (tr.requiredFlag && !this.localOpenedFlags.has(tr.requiredFlag)) {
-        continue;
-      }
-      if (inPortal(s1.x, s1.y, tr) && inPortal(s2.x, s2.y, tr)) {
-        this.localExploredTransitions.add(`${bp.roomId}:${tr.id}`);
-        void this.transitionLocalRoom(tr.targetRoomId, tr.targetSpawnKey);
-        break;
+    if (this.localTransitionLockMs <= 0) {
+      for (const tr of bp.transitions) {
+        if (tr.triggerMode === "interact") {
+          continue;
+        }
+        if (tr.requiresDoor && !this.localDoorOpen) {
+          continue;
+        }
+        if (tr.requiredFlag && !this.localOpenedFlags.has(tr.requiredFlag)) {
+          continue;
+        }
+        if (inPortal(s1.x, s1.y, tr) && inPortal(s2.x, s2.y, tr)) {
+          this.localExploredTransitions.add(`${bp.roomId}:${tr.id}`);
+          this.persistDiscovery();
+          void this.transitionLocalRoom(tr.targetRoomId, tr.targetSpawnKey);
+          break;
+        }
       }
     }
   }
@@ -1647,6 +2090,7 @@ export class GameScene extends Phaser.Scene {
       return;
     }
     this.isTransitioning = true;
+    this.shopOverlay?.close();
     try {
       await this.fadeCameraOut(240);
       if (!this.scene.isActive()) {
@@ -1657,12 +2101,20 @@ export class GameScene extends Phaser.Scene {
         return;
       }
       this.currentRoomId = loaded.blueprint.roomId;
+      if (targetRoomId === "room_01" && spawnKey === "from_east") {
+        this.localOpenDoors.add("room_01");
+      }
       this.localDoorOpen = this.localOpenDoors.has(loaded.blueprint.roomId);
       this.localCheckpointId = null;
       this.localCaretakerLine = 0;
+      this.localResonanceAmberMs = 0;
+      this.localResonanceCyanMs = 0;
+      this.localResonanceFeedback = null;
+      this.localTransitionLockMs = 700;
       this.localDiscoveredRegions.add(
         loaded.blueprint.regionId ?? loaded.blueprint.roomId
       );
+      this.persistDiscovery();
 
       if (this.hudHeaderTitleEl) {
         this.hudHeaderTitleEl.textContent = loaded.blueprint.title;
@@ -1915,7 +2367,7 @@ export class GameScene extends Phaser.Scene {
   }
 
   private detectSurface(x: number, y: number, bp: RoomBlueprint): SurfaceKind {
-    if (this.isInsideAnyZone(x, y - 10, bp.waterZones)) {
+    if (this.isInsideWaterZone(x, y - 10, bp, this.getActiveWorldFlags())) {
       return "water";
     }
     if (this.isInsideAnyZone(x, y, bp.metalZones)) {
@@ -2019,6 +2471,79 @@ export class GameScene extends Phaser.Scene {
     }
   }
 
+  private getActiveWorldFlags(): Set<string> {
+    if (this.gameplaySync && this.latestWorldSnapshot?.worldState) {
+      const ws = this.latestWorldSnapshot.worldState;
+      return new Set([
+        ...(ws.activatedLevers ?? []),
+        ...(ws.openedShortcuts ?? []),
+        ...(ws.unlockedPassages ?? []),
+      ]);
+    }
+    return this.localOpenedFlags;
+  }
+
+  private isInsideWaterZone(
+    x: number,
+    y: number,
+    bp: RoomBlueprint,
+    flags: Set<string>
+  ): boolean {
+    const simMs = this.roomManager.getActiveRoom()?.trapsView.getSimTimeMs() ?? 0;
+    return bp.waterZones.some((z: WaterZoneSpec) => {
+      let topOffset =
+        z.drainedFlagId && flags.has(z.drainedFlagId)
+          ? z.drainedTopOffset ?? z.height
+          : 0;
+      if (z.oscillateMs && z.oscillateOffset) {
+        const wave = 0.5 - 0.5 * Math.cos((simMs / z.oscillateMs) * Math.PI * 2);
+        topOffset += z.oscillateOffset * wave;
+      }
+      const top = z.y + topOffset;
+      const bottom = z.y + z.height;
+      if (top >= bottom) {
+        return false;
+      }
+      return x >= z.x && x <= z.x + z.width && y >= top && y <= bottom;
+    });
+  }
+
+  private applyCurrentZoneForce(
+    sprite: Phaser.Physics.Arcade.Sprite,
+    bp: RoomBlueprint,
+    flags: Set<string>,
+    deltaMs: number
+  ): void {
+    const zones = bp.currentZones;
+    if (!zones || zones.length === 0) {
+      return;
+    }
+    const body = sprite.body as Phaser.Physics.Arcade.Body | null;
+    if (!body) {
+      return;
+    }
+    const dt = Math.min(deltaMs, 50) / 1000;
+    for (const cz of zones) {
+      if (cz.activeFlagId && !flags.has(cz.activeFlagId)) {
+        continue;
+      }
+      if (
+        sprite.x >= cz.x &&
+        sprite.x <= cz.x + cz.width &&
+        sprite.y - 16 >= cz.y &&
+        sprite.y - 16 <= cz.y + cz.height
+      ) {
+        if (cz.vx !== 0) {
+          body.setVelocityX(Phaser.Math.Clamp(body.velocity.x + cz.vx * dt * 3.1, -360, 360));
+        }
+        if (cz.vy !== 0) {
+          const nextVy = Phaser.Math.Linear(body.velocity.y, cz.vy, Math.min(1, dt * 6.5));
+          body.setVelocityY(nextVy);
+        }
+      }
+    }
+  }
+
   private isInsideAnyZone(x: number, y: number, zones: RectBounds[]): boolean {
     return zones.some(
       (z) => x >= z.x && x <= z.x + z.width && y >= z.y && y <= z.y + z.height
@@ -2063,6 +2588,10 @@ export class GameScene extends Phaser.Scene {
             </div>
             <span data-hud="dev-invuln-badge" hidden style="font-size:10px;padding:1px 6px;border-radius:99px;background:rgba(245,158,11,0.2);color:#fbbf24;border:1px solid rgba(251,191,36,0.5);">DEV INVULN</span>
           </div>
+          <div class="echoes-status-pill" style="gap:6px;" title="Echo Shards Discovered">
+            <span style="color:#fbbf24;text-shadow:0 0 6px rgba(251,191,36,0.5);">&#9670;</span>
+            <span class="echoes-status-value" style="font-family:monospace;font-size:12px;color:#fef3c7;" data-hud="shards">Echo Shards: 0 / 3</span>
+          </div>
           <div class="echoes-status-pill">
             <span class="echoes-status-dot is-connected"></span>
             <span class="echoes-status-value" data-hud="title">${title}</span>
@@ -2097,8 +2626,8 @@ export class GameScene extends Phaser.Scene {
       </div>
 
       <div style="display:flex;flex-direction:column;align-items:center;gap:8px;">
-        <div class="echoes-status-pill" data-hud="prompt" hidden style="border-color:rgba(103,232,249,0.62);color:#ccf6fb;font-size:12px;"></div>
-        <div class="echoes-status-pill" data-hud="banner" hidden style="border-color:rgba(94,234,212,0.75);color:#e6feff;"></div>
+        <div class="echoes-status-pill" data-hud="prompt" hidden style="display:none;border-color:rgba(103,232,249,0.62);color:#ccf6fb;font-size:12px;"></div>
+        <div class="echoes-status-pill" data-hud="banner" hidden style="display:none;border-color:rgba(94,234,212,0.75);color:#e6feff;"></div>
         <div class="echoes-status-pill" style="font-size:12px;opacity:0.92;text-align:center;">
           ${controlsText}
         </div>
@@ -2185,6 +2714,7 @@ export class GameScene extends Phaser.Scene {
     this.hudHeartsEl = root.querySelector('[data-hud="hearts"]');
     this.hudEchoFillEl = root.querySelector('[data-hud="echo-fill"]');
     this.hudEchoValEl = root.querySelector('[data-hud="echo-val"]');
+    this.hudShardsEl = root.querySelector('[data-hud="shards"]');
     this.hudDevBadgeEl = root.querySelector('[data-hud="dev-invuln-badge"]');
     this.hudPromptEl = root.querySelector('[data-hud="prompt"]');
     this.hudBannerEl = root.querySelector('[data-hud="banner"]');
@@ -2234,6 +2764,7 @@ export class GameScene extends Phaser.Scene {
     }
     this.hudBannerEl.textContent = message;
     this.hudBannerEl.hidden = false;
+    this.hudBannerEl.style.display = "inline-flex";
 
     if (this.bannerTimer !== null) {
       window.clearTimeout(this.bannerTimer);
@@ -2241,6 +2772,7 @@ export class GameScene extends Phaser.Scene {
     this.bannerTimer = window.setTimeout(() => {
       if (this.hudBannerEl) {
         this.hudBannerEl.hidden = true;
+        this.hudBannerEl.style.display = "none";
       }
       this.bannerTimer = null;
     }, 3600);
@@ -2359,6 +2891,8 @@ export class GameScene extends Phaser.Scene {
     this.hudRoot = null;
     this.worldMapOverlay?.destroy();
     this.worldMapOverlay = null;
+    this.shopOverlay?.destroy();
+    this.shopOverlay = null;
     this.unsubscribeAudioSettings?.();
     this.unsubscribeAudioSettings = null;
   }
@@ -2371,34 +2905,101 @@ export class GameScene extends Phaser.Scene {
     this.worldMapOverlay.setOpen(nextOpen, this.latestWorldSnapshot);
   }
 
+  private persistDiscovery(
+    regions: Iterable<string> = this.localDiscoveredRegions,
+    transitions: Iterable<string> = this.localExploredTransitions,
+    shelters: Iterable<string> = this.localActivatedShelters
+  ): void {
+    const r = Array.from(regions).sort();
+    const t = Array.from(transitions).sort();
+    const s = Array.from(shelters).sort();
+    const sig = `${r.join(",")}|${t.join(",")}|${s.join(",")}`;
+    if (sig === this.lastSavedDiscoverySig) {
+      return;
+    }
+    const merged = WorldDiscoveryStorage.mergeAndSave({
+      discoveredRegions: r,
+      exploredTransitions: t,
+      activatedShelters: s,
+    });
+    this.lastSavedDiscoverySig = `${merged.discoveredRegions.sort().join(",")}|${merged.exploredTransitions.sort().join(",")}|${merged.activatedShelters.sort().join(",")}`;
+  }
+
+  private recoverActorInsideRoom(
+    actor: LocalCharacterActor,
+    bp: RoomBlueprint
+  ): void {
+    this.applyStandingHitbox(actor);
+    const safePos =
+      actor.lastSafePos && actor.lastSafePos.y <= bp.pitThresholdY - 40
+        ? actor.lastSafePos
+        : bp.checkpoints[0]
+          ? { x: bp.checkpoints[0].x, y: bp.checkpoints[0].y }
+          : actor.slot === 1
+            ? bp.spawns.default.spawnA
+            : bp.spawns.default.spawnB;
+    actor.controller.resetPosition(safePos.x, safePos.y);
+  }
+
   private updateContextualPrompt(
     bp: RoomBlueprint,
     x: number,
     y: number,
     openedFlags: Set<string>,
     isMultiplayer: boolean,
-    partnerAtExit: boolean
+    partnerAtExit: boolean,
+    p2x?: number,
+    p2y?: number
   ): void {
     if (!this.hudPromptEl) {
       return;
     }
     const actKey = isMultiplayer ? "E" : "S / J";
+    const atkHint = isMultiplayer ? "Q" : "Q (Ash) / O (Frost)";
+    const within = (tx: number, ty: number, r: number) =>
+      Math.hypot(x - tx, y - ty) <= r ||
+      (p2x !== undefined && p2y !== undefined && Math.hypot(p2x - tx, p2y - ty) <= r);
     let msg: string | null = null;
 
     const nearLever = (bp.levers ?? []).find(
-      (lv) => !openedFlags.has(lv.flagId) && Math.abs(x - lv.x) <= 82 && Math.abs(y - lv.y) <= 85
+      (lv) =>
+        !openedFlags.has(lv.flagId) &&
+        ((Math.abs(x - lv.x) <= 82 && Math.abs(y - lv.y) <= 85) ||
+          (p2x !== undefined &&
+            p2y !== undefined &&
+            Math.abs(p2x - lv.x) <= 82 &&
+            Math.abs(p2y - lv.y) <= 85))
     );
     const nearWall = (bp.shortcutWalls ?? []).find(
       (sw) =>
-        sw.kind !== "gate" &&
+        (sw.kind === "breakable" || sw.kind === "root_barrier") &&
         !openedFlags.has(sw.flagId) &&
-        Math.abs(x - sw.x) <= 92 &&
-        y >= sw.y - 24 &&
-        y <= sw.y + sw.height + 28
+        ((Math.abs(x - sw.x) <= 92 && y >= sw.y - 24 && y <= sw.y + sw.height + 28) ||
+          (p2x !== undefined &&
+            p2y !== undefined &&
+            Math.abs(p2x - sw.x) <= 92 &&
+            p2y >= sw.y - 24 &&
+            p2y <= sw.y + sw.height + 28))
     );
+
+    const resPuzzle = bp.echoResonancePuzzle;
+    const nearResAmber =
+      resPuzzle &&
+      !openedFlags.has(resPuzzle.flagId) &&
+      within(resPuzzle.amberCrystal.x, resPuzzle.amberCrystal.y, 82);
+    const nearResCyan =
+      resPuzzle &&
+      !openedFlags.has(resPuzzle.flagId) &&
+      within(resPuzzle.cyanCrystal.x, resPuzzle.cyanCrystal.y, 82);
+    const trainingTargets =
+      bp.trainingTargets ?? (bp.trainingTarget ? [bp.trainingTarget] : []);
+    const nearDummy = trainingTargets.find((t) => within(t.x, t.y, 82));
+    const nearGear = (bp.gearSwitches ?? []).find((gs) => within(gs.x, gs.y, 92));
 
     if (nearLever) {
       msg = `[${actKey}] Pull Lever`;
+    } else if (nearGear) {
+      msg = `Mechanism Gear — [${actKey}] or Echo Claw [${atkHint}] to pause Crusher`;
     } else if (nearWall) {
       const wrongSide =
         (nearWall.openFromSide === "right" && x < nearWall.x) ||
@@ -2406,21 +3007,46 @@ export class GameScene extends Phaser.Scene {
       msg = wrongSide
         ? "Sealed from this side — find another path around"
         : `[${actKey}] Break Shortcut Barrier`;
-    } else if (bp.npc && Math.hypot(x - bp.npc.x, y - bp.npc.y) <= 110) {
-      msg = `[${actKey}] Speak with ${bp.npc.name}`;
-    } else if (bp.crystal && Math.hypot(x - bp.crystal.x, y - bp.crystal.y) <= 95) {
-      msg = `[${actKey}] Resonance Crystal`;
+    } else if (bp.npc && within(bp.npc.x, bp.npc.y, 110)) {
+      msg =
+        bp.npc.id === "r2_shopkeeper" || bp.npc.id === "r5_shopkeeper"
+          ? `[${actKey}] Browse Curios with ${bp.npc.name}`
+          : `[${actKey}] Speak with ${bp.npc.name}`;
+    } else if (bp.crystal && within(bp.crystal.x, bp.crystal.y, 95)) {
+      msg = bp.isShelter
+        ? `[${actKey}] Rest & Heal at Echo Nest`
+        : `[${actKey}] Resonance Crystal`;
+    } else if (nearResAmber) {
+      msg = isMultiplayer
+        ? "Amber Crystal — Ash-Kip: strike [Q] within 2.5s of Frost-Kip!"
+        : "Echo Resonance — Strike Amber [Q] (Ash-Kip) & Cyan [O] (Frost-Kip) within 2.5s!";
+    } else if (nearResCyan) {
+      msg = isMultiplayer
+        ? "Cyan Crystal — Frost-Kip: strike [Q] within 2.5s of Ash-Kip!"
+        : "Echo Resonance — Strike Amber [Q] (Ash-Kip) & Cyan [O] (Frost-Kip) within 2.5s!";
+    } else if (nearDummy) {
+      msg = `Training Ground — Strike dummy with Echo Claw [${atkHint}]`;
     } else {
       const activePortal = bp.transitions.find(
         (t) =>
           (!t.requiresDoor || this.localDoorOpen || Boolean(this.latestWorldSnapshot?.doorOpen)) &&
           (!t.requiredFlag || openedFlags.has(t.requiredFlag)) &&
-          Math.abs(x - t.x) <= t.width * 0.7 &&
-          y >= t.y - 12 &&
-          y <= t.y + t.height + 24
+          ((Math.abs(x - t.x) <= t.width * 0.7 && y >= t.y - 12 && y <= t.y + t.height + 24) ||
+            (p2x !== undefined &&
+              p2y !== undefined &&
+              Math.abs(p2x - t.x) <= t.width * 0.7 &&
+              p2y >= t.y - 12 &&
+              p2y <= t.y + t.height + 24))
       );
       if (activePortal) {
-        msg = "Teammate also needed at passage to cross together";
+        if (activePortal.triggerMode === "interact") {
+          msg =
+            activePortal.id === "shop_entrance"
+              ? `[${actKey}] Enter Sanctuary Shop`
+              : `[${actKey}] Return to Sanctuary`;
+        } else {
+          msg = "Both players stand together in doorway to cross";
+        }
       } else if (partnerAtExit) {
         msg = "Partner waiting at exit passage";
       }
@@ -2429,8 +3055,10 @@ export class GameScene extends Phaser.Scene {
     if (msg) {
       this.hudPromptEl.textContent = msg;
       this.hudPromptEl.hidden = false;
+      this.hudPromptEl.style.display = "inline-flex";
     } else {
       this.hudPromptEl.hidden = true;
+      this.hudPromptEl.style.display = "none";
     }
   }
 
@@ -2515,7 +3143,7 @@ export class GameScene extends Phaser.Scene {
     const p1Busy =
       p1.isClimbing ||
       p1.isCrawlHitboxActive ||
-      this.isInsideAnyZone(s1.x, s1.y - 20, bp.waterZones) ||
+      this.isInsideWaterZone(s1.x, s1.y - 20, bp, this.localOpenedFlags) ||
       Boolean(c1.attackPressed) ||
       Boolean(c1.interactPressed) ||
       c1.movement.jumpPressed ||
@@ -2525,7 +3153,7 @@ export class GameScene extends Phaser.Scene {
     const p2Busy =
       p2.isClimbing ||
       p2.isCrawlHitboxActive ||
-      this.isInsideAnyZone(s2.x, s2.y - 20, bp.waterZones) ||
+      this.isInsideWaterZone(s2.x, s2.y - 20, bp, this.localOpenedFlags) ||
       Boolean(c2.attackPressed) ||
       Boolean(c2.interactPressed) ||
       c2.movement.jumpPressed ||
@@ -2625,11 +3253,76 @@ export class GameScene extends Phaser.Scene {
     if (this.hudEchoValEl) {
       this.hudEchoValEl.textContent = `${Math.round(this.localEchoMeter)}%`;
     }
+    if (this.hudShardsEl) {
+      const bpShards = this.roomManager?.getActiveRoom()?.blueprint.echoShards ?? [];
+      const collectedList =
+        this.latestWorldSnapshot?.worldState?.collectedShards ??
+        Array.from(this.localCollectedShards);
+      const spent = this.latestWorldSnapshot?.shopState?.spentShards ?? this.localSpentShards;
+      const available =
+        this.latestWorldSnapshot?.shopState?.availableShards ??
+        Math.max(0, collectedList.length - spent);
+      if (bpShards.length > 0) {
+        const roomCollected = bpShards.filter((sh) =>
+          collectedList.includes(sh.id)
+        ).length;
+        this.hudShardsEl.textContent = `Echo Shards: ${roomCollected} / ${bpShards.length}`;
+      } else if (spent > 0) {
+        this.hudShardsEl.textContent = `Echo Shards: ${available} avail (${collectedList.length} found)`;
+      } else {
+        this.hudShardsEl.textContent = `Echo Shards: ${collectedList.length}`;
+      }
+    }
     if (this.hudDevBadgeEl) {
       const invuln =
         this.latestWorldSnapshot?.sharedHealth?.invulnerable ??
         SettingsStore.get().devUnlimitedHealth;
       this.hudDevBadgeEl.hidden = !invuln;
+    }
+  }
+
+  private handleShopPurchase(itemId: string): void {
+    if (this.gameplaySync) {
+      this.gameplaySync.sendShopPurchase(itemId);
+      return;
+    }
+
+    const item = getShopCharmItem(itemId);
+    if (!item) {
+      return;
+    }
+    if (this.localPurchasedShopItems.has(item.id)) {
+      this.shopOverlay?.setStatusMessage(`${item.name} is already attuned to your team.`);
+      return;
+    }
+    const available = Math.max(0, this.localCollectedShards.size - this.localSpentShards);
+    if (available < item.priceShards) {
+      const shortage = item.priceShards - available;
+      this.shopOverlay?.setStatusMessage(
+        `Need ${shortage} more Echo ${shortage === 1 ? "Shard" : "Shards"} to acquire ${item.name}.`
+      );
+      return;
+    }
+
+    this.localSpentShards += item.priceShards;
+    this.localPurchasedShopItems.add(item.id);
+    GameSoundEffects.playShopPurchase();
+    this.showBanner(`Acquired ${item.name}!`);
+    this.shopOverlay?.setStatusMessage(
+      `Acquired ${item.name}! Effect attuned to Ash-Kip & Frost-Kip.`
+    );
+    if (this.latestWorldSnapshot) {
+      this.latestWorldSnapshot = {
+        ...this.latestWorldSnapshot,
+        shopState: {
+          availableShards: Math.max(0, this.localCollectedShards.size - this.localSpentShards),
+          totalShardsCollected: this.localCollectedShards.size,
+          spentShards: this.localSpentShards,
+          purchasedIds: Array.from(this.localPurchasedShopItems),
+        },
+      };
+      this.shopOverlay?.render(this.latestWorldSnapshot);
+      this.updateVitalsHud();
     }
   }
 }

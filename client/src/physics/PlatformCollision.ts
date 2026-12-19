@@ -57,9 +57,39 @@ export function canStandFromCrawl(
  */
 export class PlatformCollision {
   private readonly solids: Phaser.Physics.Arcade.StaticGroup;
+  private readonly dynamics: Phaser.Physics.Arcade.Group;
 
   constructor(private readonly scene: Phaser.Scene) {
     this.solids = this.scene.physics.add.staticGroup();
+    this.dynamics = this.scene.physics.add.group({
+      immovable: true,
+      allowGravity: false,
+    });
+  }
+
+  /**
+   * Registers a kinematic solid platform collider for moving lifts,
+   * collapsing bridges, or crushing stone monoliths.
+   */
+  addDynamicRect(
+    left: number,
+    top: number,
+    width: number,
+    height: number
+  ): Phaser.GameObjects.Zone {
+    const safeWidth = Math.max(24, width);
+    const safeHeight = Math.max(24, height);
+    const centerX = left + safeWidth / 2;
+    const centerY = top + safeHeight / 2;
+
+    const zone = this.scene.add.zone(centerX, centerY, safeWidth, safeHeight);
+    this.scene.physics.add.existing(zone, false);
+    const body = zone.body as Phaser.Physics.Arcade.Body;
+    body.setImmovable(true);
+    body.setAllowGravity(false);
+    body.moves = false;
+    this.dynamics.add(zone);
+    return zone;
   }
 
   /**
@@ -113,6 +143,7 @@ export class PlatformCollision {
   }
 
   bindCharacter(sprite: Phaser.Physics.Arcade.Sprite): Phaser.Physics.Arcade.Collider {
+    this.scene.physics.add.collider(sprite, this.dynamics);
     return this.scene.physics.add.collider(sprite, this.solids);
   }
 
@@ -130,6 +161,18 @@ export class PlatformCollision {
         });
       }
     }
+    for (const child of this.dynamics.getChildren()) {
+      const b = child.body as Phaser.Physics.Arcade.Body | undefined;
+      if (b && b.enable) {
+        rects.push({
+          left: b.x,
+          top: b.y,
+          right: b.right,
+          bottom: b.bottom,
+          enabled: true,
+        });
+      }
+    }
     return canStandFromCrawl(body.x, body.width, body.bottom, rects);
   }
 
@@ -137,7 +180,12 @@ export class PlatformCollision {
     return this.solids;
   }
 
+  getDynamicGroup(): Phaser.Physics.Arcade.Group {
+    return this.dynamics;
+  }
+
   clearAll(): void {
     this.solids.clear(true, true);
+    this.dynamics.clear(true, true);
   }
 }

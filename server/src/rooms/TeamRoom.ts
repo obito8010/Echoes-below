@@ -114,23 +114,78 @@ export class TeamRoom extends Room {
       }
       const result = this.simulation.handleInteractionRequest(client.sessionId);
       if (result.accepted) {
-        this.broadcast("interaction_event", {
-          bySessionId: client.sessionId,
-          effect: result.effect ?? "crystal_pulse",
-        });
-        if (result.notice) {
-          this.broadcast("room_notice", { message: result.notice });
+        if (result.transitionedTo) {
+          this.broadcast("room_transition", result.transitionedTo);
+          this.broadcast("world_snapshot", this.simulation.buildSnapshot());
+        } else {
+          this.broadcast("interaction_event", {
+            bySessionId: client.sessionId,
+            effect: result.effect ?? "crystal_pulse",
+          });
+          if (result.effect === "shop_open" && result.shopGreeting) {
+            client.send("shop_opened", result.shopGreeting);
+          }
+          if (result.notice) {
+            this.broadcast("room_notice", { message: result.notice });
+          }
         }
       } else if (result.reason) {
         client.send("room_notice", { message: result.reason });
       }
     });
 
+    this.onMessage(
+      "shop_purchase_request",
+      (client, payload: { itemId?: unknown }) => {
+        if (this.phase !== "started" || !this.simulation) {
+          return;
+        }
+        const res = this.simulation.handleShopPurchase(
+          client.sessionId,
+          payload?.itemId
+        );
+        if (res.accepted) {
+          this.broadcast("world_snapshot", this.simulation.buildSnapshot());
+          if (res.notice) {
+            this.broadcast("room_notice", { message: res.notice });
+          }
+        } else if (res.reason) {
+          client.send("room_notice", { message: res.reason });
+        }
+      }
+    );
+
     this.onMessage("request_world_snapshot", (client) => {
       if (this.phase === "started" && this.simulation) {
         client.send("world_snapshot", this.simulation.buildSnapshot());
       }
     });
+
+    this.onMessage(
+      "restore_discovery",
+      (
+        client,
+        payload: {
+          discoveredRegions?: unknown;
+          exploredTransitions?: unknown;
+          activatedShelters?: unknown;
+        }
+      ) => {
+        if (this.phase !== "started" || !this.simulation || !payload) {
+          return;
+        }
+        const changed = this.simulation.restoreDiscovery(
+          payload.discoveredRegions,
+          payload.exploredTransitions,
+          payload.activatedShelters
+        );
+        if (changed) {
+          this.broadcast("world_snapshot", this.simulation.buildSnapshot());
+        } else {
+          client.send("world_snapshot", this.simulation.buildSnapshot());
+        }
+      }
+    );
 
     this.onMessage("throw_pebble", (client) => {
       if (this.phase !== "started" || !this.simulation) {
@@ -221,6 +276,10 @@ export class TeamRoom extends Room {
         this.broadcast("secret_discovered", {
           secretId: stepResult.discoveredSecret,
         });
+      }
+
+      for (const shardEvt of stepResult.collectedShards) {
+        this.broadcast("echo_shard_collected", shardEvt);
       }
 
       if (stepResult.headPatEvent) {

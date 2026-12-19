@@ -49,6 +49,9 @@ export class LobbyService {
 
   async createPrivateTeam(): Promise<CreateTeamResult> {
     try {
+      if (this.connection.isRemoteEndpoint()) {
+        await this.connection.ensureServerAwake();
+      }
       const guest = await GuestIdentityStore.ensure(
         this.connection.getEndpoint()
       );
@@ -80,6 +83,9 @@ export class LobbyService {
     }
 
     try {
+      if (this.connection.isRemoteEndpoint()) {
+        await this.connection.ensureServerAwake();
+      }
       const endpoint = this.connection.getEndpoint();
       const guest = await GuestIdentityStore.ensure(endpoint);
       const url = `${endpoint}/lobby/resolve-code?code=${encodeURIComponent(

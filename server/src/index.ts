@@ -4,6 +4,7 @@ import {
   defineRoom,
   defineServer,
   matchMaker,
+  WebSocketTransport,
 } from "colyseus";
 import { GuestIdentityRegistry } from "./matchmaking/GuestIdentityRegistry.js";
 import { OnlineTracker } from "./matchmaking/OnlineTracker.js";
@@ -14,6 +15,71 @@ import { RandomQueueRoom } from "./rooms/RandomQueueRoom.js";
 import { TeamRoom } from "./rooms/TeamRoom.js";
 
 const PORT = Number(process.env.PORT ?? 2567);
+const HOST = process.env.HOST ?? "0.0.0.0";
+const RAW_ALLOWED_ORIGINS =
+  process.env.ALLOWED_ORIGINS ?? process.env.CORS_ORIGINS ?? "";
+
+const configuredOrigins = RAW_ALLOWED_ORIGINS.split(",")
+  .map((entry) => entry.trim().replace(/\/+$/, ""))
+  .filter(Boolean);
+
+function isLocalOrigin(origin: string): boolean {
+  try {
+    const parsed = new URL(origin);
+    return (
+      parsed.hostname === "localhost" ||
+      parsed.hostname === "127.0.0.1" ||
+      parsed.hostname === "::1"
+    );
+  } catch {
+    return false;
+  }
+}
+
+function matchesOriginPattern(origin: string, pattern: string): boolean {
+  const normalizedOrigin = origin.replace(/\/+$/, "");
+  if (pattern === "*" || normalizedOrigin === pattern) {
+    return true;
+  }
+  if (!pattern.includes("*")) {
+    return false;
+  }
+  const escaped = pattern
+    .replace(/[.+?^${}()|[\]\\]/g, "\\$&")
+    .replace(/\*/g, ".*");
+  return new RegExp(`^${escaped}$`, "i").test(normalizedOrigin);
+}
+
+function isOriginAllowed(origin: string | undefined): boolean {
+  if (configuredOrigins.length === 0) {
+    return true;
+  }
+  if (!origin) {
+    return true;
+  }
+  if (process.env.ALLOW_LOCALHOST_CORS !== "false" && isLocalOrigin(origin)) {
+    return true;
+  }
+  return configuredOrigins.some((pattern) =>
+    matchesOriginPattern(origin, pattern)
+  );
+}
+
+if (configuredOrigins.length > 0) {
+  matchMaker.controller.getCorsHeaders = (headers: Headers) => {
+    const origin = headers.get("origin") ?? undefined;
+    if (origin && isOriginAllowed(origin)) {
+      return {
+        "Access-Control-Allow-Origin": origin,
+        Vary: "Origin",
+      };
+    }
+    return {
+      "Access-Control-Allow-Origin": configuredOrigins[0],
+      Vary: "Origin",
+    };
+  };
+}
 
 const routes = createRouter({
   health: createEndpoint("/health", { method: "GET" }, async () => ({
@@ -90,6 +156,16 @@ const routes = createRouter({
 });
 
 const server = defineServer({
+  transport: new WebSocketTransport({
+    pingInterval: 5000,
+    pingMaxRetries: 4,
+    beforeUpgrade: (req) => {
+      const origin = req.headers.get("origin") ?? undefined;
+      if (!isOriginAllowed(origin)) {
+        return new Response("Forbidden origin", { status: 403 });
+      }
+    },
+  }),
   rooms: {
     health_check: defineRoom(HealthCheckRoom),
     presence: defineRoom(PresenceRoom),
@@ -99,5 +175,7 @@ const server = defineServer({
   routes,
 });
 
-await server.listen(PORT);
-console.log(`ECHOES BELOW server listening on http://localhost:${PORT}`);
+await server.listen(PORT, HOST);
+console.log(
+  `ECHOES BELOW server listening on http://${HOST === "0.0.0.0" ? "localhost" : HOST}:${PORT} (bound ${HOST})`
+);

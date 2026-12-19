@@ -38,16 +38,126 @@ export type RoomThemeConfig = {
   stoneFill: number;
   stoneStroke: number;
   useAwakeningArt?: boolean;
-  artStyle?: "awakening" | "shelter";
+  artStyle?:
+    | "awakening"
+    | "shelter"
+    | "shop"
+    | "passage"
+    | "hollow_bloom"
+    | "drowned_archives"
+    | "shattered_canopy";
+};
+
+export type WaterZoneSpec = RectBounds & {
+  drainedFlagId?: string;
+  drainedTopOffset?: number;
+  oscillateMs?: number;
+  oscillateOffset?: number;
+};
+
+export type LevelCurrentZoneSpec = RectBounds & {
+  id: string;
+  vx: number;
+  vy: number;
+  activeFlagId?: string;
 };
 
 export type LevelHazardSpec = {
   id: string;
-  kind: "thorns" | "acid_pool";
+  kind: "thorns" | "acid_pool" | "spikes";
   x: number;
   y: number;
   width: number;
   height: number;
+};
+
+export type LevelMovingPlatformSpec = {
+  id: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  endX: number;
+  endY: number;
+  periodMs: number;
+  phaseOffsetMs?: number;
+  orbitCenterX?: number;
+  orbitCenterY?: number;
+  orbitRadius?: number;
+  orbitStartAngleRad?: number;
+  style?: "chain_stone" | "gear_lift" | "aqueduct_slab" | "archive_ring" | "archive_bookshelf";
+};
+
+export type LevelFallingPlatformSpec = {
+  id: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  delayMs?: number;
+  respawnMs?: number;
+  variant?: "crumbling" | "false_floor";
+};
+
+export type LevelTimedTrapSpec =
+  | {
+      id: string;
+      kind: "timed_spikes";
+      x: number;
+      y: number;
+      width: number;
+      height: number;
+      safeMs: number;
+      telegraphMs: number;
+      activeMs: number;
+      phaseOffsetMs?: number;
+    }
+  | {
+      id: string;
+      kind: "crushing_gate";
+      x: number;
+      y: number;
+      width: number;
+      height: number;
+      closedY: number;
+      openMs: number;
+      warningMs: number;
+      slamMs: number;
+      retractMs: number;
+      phaseOffsetMs?: number;
+    }
+  | {
+      id: string;
+      kind: "rotating_blade";
+      x: number;
+      y: number;
+      endX: number;
+      endY: number;
+      radius: number;
+      periodMs: number;
+      phaseOffsetMs?: number;
+    }
+  | {
+      id: string;
+      kind: "water_jet";
+      x: number;
+      y: number;
+      width: number;
+      height: number;
+      dirX: number;
+      dirY: number;
+      idleMs: number;
+      telegraphMs: number;
+      activeMs: number;
+      phaseOffsetMs?: number;
+    };
+
+export type LevelGearSwitchSpec = {
+  id: string;
+  x: number;
+  y: number;
+  flagId: string;
+  timedDurationMs?: number;
 };
 
 export type LevelCheckpointSpec = {
@@ -81,6 +191,7 @@ export type LevelTransitionSpec = {
   height: number;
   requiresDoor: boolean;
   requiredFlag?: string;
+  triggerMode?: "touch" | "interact";
   direction?: TransitionDirection;
   oneWay?: boolean;
   targetRoomId: string;
@@ -101,7 +212,7 @@ export type LevelShortcutWallSpec = {
   width: number;
   height: number;
   flagId: string;
-  kind: "breakable" | "gate" | "root_barrier";
+  kind: "breakable" | "gate" | "root_barrier" | "echo_bridge";
   openFromSide?: "any" | "left" | "right" | "above" | "below";
 };
 
@@ -128,6 +239,25 @@ export type LevelTrainingTargetSpec = {
   id: string;
   x: number;
   y: number;
+  characterId?: "character_a" | "character_b";
+  label?: string;
+};
+
+export type EchoResonancePuzzleSpec = {
+  id: string;
+  flagId: string;
+  syncWindowMs: number;
+  amberCrystal: { id: string; x: number; y: number };
+  cyanCrystal: { id: string; x: number; y: number };
+  centerX: number;
+  centerY: number;
+};
+
+export type LevelEchoShardSpec = {
+  id: string;
+  x: number;
+  y: number;
+  label?: string;
 };
 
 export type RoomBlueprint = {
@@ -143,21 +273,29 @@ export type RoomBlueprint = {
   spawns: Record<string, RoomSpawnPair>;
   colliders: ColliderBlockSpec[];
   climbZones: RectBounds[];
-  waterZones: RectBounds[];
+  waterZones: WaterZoneSpec[];
+  currentZones?: LevelCurrentZoneSpec[];
   metalZones: RectBounds[];
   hideZones: RectBounds[];
   plates: Array<{ id: "plate_a" | "plate_b"; x: number; y: number; width: number; height: number }>;
   door: RectBounds | null;
   crystal: Point2D | null;
   trainingTarget?: LevelTrainingTargetSpec | null;
+  trainingTargets?: LevelTrainingTargetSpec[];
+  echoResonancePuzzle?: EchoResonancePuzzleSpec | null;
   levers?: LevelLeverSpec[];
   shortcutWalls?: LevelShortcutWallSpec[];
   enemies: LevelEnemySpawnSpec[];
   listener: LevelListenerSpawnSpec | null;
   npc?: LevelNpcSpec | null;
   hazards: LevelHazardSpec[];
+  movingPlatforms?: LevelMovingPlatformSpec[];
+  fallingPlatforms?: LevelFallingPlatformSpec[];
+  timedTraps?: LevelTimedTrapSpec[];
+  gearSwitches?: LevelGearSwitchSpec[];
   checkpoints: LevelCheckpointSpec[];
   secretPaths: LevelSecretSpec[];
+  echoShards?: LevelEchoShardSpec[];
   transitions: LevelTransitionSpec[];
   audio: RoomAudioConfig;
   theme: RoomThemeConfig;

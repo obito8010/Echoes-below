@@ -69,6 +69,7 @@ export type SyncedPlayerSnapshot = {
   slot: 1 | 2;
   sessionId: string | null;
   characterId: CharacterSlotId;
+  roomId?: string;
   connected: boolean;
   reconnecting: boolean;
   x: number;
@@ -106,10 +107,18 @@ export type PersistentWorldStateSnapshot = {
   unlockedPassages: string[];
   activatedShelters: string[];
   discoveredSecrets: string[];
+  collectedShards: string[];
   worldChanges: string[];
 };
 
 export type EchoClawDirection = "left" | "right" | "up" | "down";
+
+export type EchoResonanceFeedbackKind =
+  | "amber_armed"
+  | "cyan_armed"
+  | "solved"
+  | "missed"
+  | "wrong_character";
 
 export type EchoClawSwingBroadcast = {
   bySessionId: string;
@@ -117,7 +126,17 @@ export type EchoClawSwingBroadcast = {
   direction: EchoClawDirection;
   x: number;
   y: number;
-  hits: Array<{ targetId: string; kind: "training_target" | "sentinel" | "shortcut"; x: number; y: number }>;
+  hits: Array<{
+    targetId: string;
+    kind:
+      | "training_target"
+      | "sentinel"
+      | "shortcut"
+      | "resonance_amber"
+      | "resonance_cyan";
+    x: number;
+    y: number;
+  }>;
 };
 
 export type WorldSnapshot = {
@@ -159,6 +178,39 @@ export type WorldSnapshot = {
     hits: number;
     lastHitTime: number;
   } | null;
+  trainingTargets?: Array<{
+    id: string;
+    characterId?: CharacterSlotId;
+    x: number;
+    y: number;
+    hits: number;
+    lastHitTime: number;
+  }>;
+  echoResonance?: {
+    solved: boolean;
+    amberArmedMs: number;
+    cyanArmedMs: number;
+    syncWindowMs: number;
+    amberX: number;
+    amberY: number;
+    cyanX: number;
+    cyanY: number;
+    centerX: number;
+    centerY: number;
+    lastFeedback: EchoResonanceFeedbackKind | null;
+    feedbackSeq: number;
+  } | null;
+  shopState?: {
+    availableShards: number;
+    totalShardsCollected: number;
+    spentShards: number;
+    purchasedIds: string[];
+  };
+  trapSync?: {
+    simTimeMs: number;
+    fallingStates: Record<string, { state: "solid" | "shaking" | "fallen"; timerMs: number }>;
+    timedFlags: Record<string, number>;
+  };
   expeditionComplete: boolean;
 };
 
@@ -190,7 +242,14 @@ export type GameplaySyncCallbacks = {
   onPebbleThrown: (pebble: PebbleThrowBroadcast) => void;
   onCheckpointActivated: (checkpointId: string) => void;
   onSecretDiscovered: (secretId: string) => void;
+  onEchoShardCollected?: (payload: {
+    shardId: string;
+    roomId: string;
+    collectedCount: number;
+    roomShardCount: number;
+  }) => void;
   onRoomTransition: (payload: RoomTransitionPayload) => void;
+  onShopOpened?: (payload: { npcName: string; greeting: string }) => void;
   onPartnerConnection: (info: {
     connected: boolean;
     reconnecting: boolean;
@@ -297,9 +356,42 @@ export class GameplaySync {
     );
 
     this.unsubscribers.push(
+      this.room.onMessage(
+        "echo_shard_collected",
+        (payload: {
+          shardId?: string;
+          roomId?: string;
+          collectedCount?: number;
+          roomShardCount?: number;
+        }) => {
+          if (payload?.shardId) {
+            this.callbacks.onEchoShardCollected?.({
+              shardId: payload.shardId,
+              roomId: payload.roomId ?? "",
+              collectedCount: payload.collectedCount ?? 1,
+              roomShardCount: payload.roomShardCount ?? 3,
+            });
+          }
+        }
+      )
+    );
+
+    this.unsubscribers.push(
       this.room.onMessage("room_transition", (payload: RoomTransitionPayload) => {
         this.callbacks.onRoomTransition(payload);
       })
+    );
+
+    this.unsubscribers.push(
+      this.room.onMessage(
+        "shop_opened",
+        (payload: { npcName?: string; greeting?: string }) => {
+          this.callbacks.onShopOpened?.({
+            npcName: payload?.npcName ?? "Bramble the Collector",
+            greeting: payload?.greeting ?? "Quiet steps, little Kips. Care to trade Echo Shards for woven charms?",
+          });
+        }
+      )
     );
 
     this.unsubscribers.push(
@@ -382,12 +474,24 @@ export class GameplaySync {
     this.room.send("echo_claw_attack", { direction });
   }
 
+  sendShopPurchase(itemId: string): void {
+    this.room.send("shop_purchase_request", { itemId });
+  }
+
   sendDevInvulnerable(enabled: boolean): void {
     this.room.send("set_dev_invulnerable", { enabled });
   }
 
   sendEchoThreadAttempt(): void {
     this.room.send("echo_thread_attempt");
+  }
+
+  sendRestoreDiscovery(payload: {
+    discoveredRegions: string[];
+    exploredTransitions: string[];
+    activatedShelters: string[];
+  }): void {
+    this.room.send("restore_discovery", payload);
   }
 
   markIntentionalLeave(): void {

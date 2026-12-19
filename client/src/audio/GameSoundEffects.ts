@@ -367,6 +367,18 @@ class GameSoundEffectsImpl {
     this.tone(ctx, sink.input, "sine", 784, 784, 0.45, 0.055, 0.16);
   }
 
+  playEchoShardCollected(shardX: number, listenerX: number): void {
+    const ctx = SoundEngine.getContext();
+    const sink = SoundEngine.createSpatialSink("sfx", shardX, listenerX, 1500);
+    if (!ctx || !sink) {
+      return;
+    }
+    this.tone(ctx, sink.input, "sine", 523.25, 523.25, 0.26, 0.085);
+    this.tone(ctx, sink.input, "triangle", 659.25, 659.25, 0.32, 0.065, 0.05);
+    this.tone(ctx, sink.input, "sine", 783.99, 783.99, 0.4, 0.07, 0.1);
+    this.tone(ctx, sink.input, "sine", 1046.5, 1052, 0.52, 0.06, 0.15);
+  }
+
   playCaretakerChime(npcX: number, listenerX: number): void {
     const ctx = SoundEngine.getContext();
     const sink = SoundEngine.createSpatialSink("sfx", npcX, listenerX, 950);
@@ -375,6 +387,48 @@ class GameSoundEffectsImpl {
     }
     this.tone(ctx, sink.input, "sine", 330, 315, 0.26, 0.06);
     this.tone(ctx, sink.input, "triangle", 495, 510, 0.34, 0.05, 0.06);
+  }
+
+  playEchoNestRest(nestX: number, listenerX: number): void {
+    const ctx = SoundEngine.getContext();
+    const sink = SoundEngine.createSpatialSink("sfx", nestX, listenerX, 1200);
+    if (!ctx || !sink) {
+      return;
+    }
+    this.tone(ctx, sink.input, "sine", 440, 444, 0.42, 0.07);
+    this.tone(ctx, sink.input, "triangle", 554.37, 558, 0.48, 0.055, 0.07);
+    this.tone(ctx, sink.input, "sine", 659.25, 662, 0.56, 0.06, 0.14);
+    this.tone(ctx, sink.input, "sine", 880, 882, 0.62, 0.045, 0.22);
+  }
+
+  playEchoResonanceEvent(
+    kind: "amber_armed" | "cyan_armed" | "solved" | "missed" | "wrong_character",
+    sourceX: number,
+    listenerX: number
+  ): void {
+    const ctx = SoundEngine.getContext();
+    const sink = SoundEngine.createSpatialSink("sfx", sourceX, listenerX, 1350);
+    if (!ctx || !sink) {
+      return;
+    }
+    if (kind === "amber_armed") {
+      this.tone(ctx, sink.input, "triangle", 392, 415, 0.28, 0.075);
+      this.tone(ctx, sink.input, "sine", 587.33, 592, 0.32, 0.055, 0.05);
+    } else if (kind === "cyan_armed") {
+      this.tone(ctx, sink.input, "sine", 523.25, 540, 0.28, 0.075);
+      this.tone(ctx, sink.input, "sine", 783.99, 792, 0.32, 0.055, 0.05);
+    } else if (kind === "solved") {
+      this.tone(ctx, sink.input, "triangle", 392, 396, 0.55, 0.08);
+      this.tone(ctx, sink.input, "sine", 523.25, 526, 0.6, 0.075, 0.06);
+      this.tone(ctx, sink.input, "sine", 659.25, 662, 0.72, 0.065, 0.12);
+      this.tone(ctx, sink.input, "sine", 783.99, 788, 0.85, 0.065, 0.18);
+      this.tone(ctx, sink.input, "sine", 1046.5, 1052, 0.95, 0.05, 0.25);
+    } else if (kind === "missed") {
+      this.tone(ctx, sink.input, "sine", 349.23, 246.94, 0.34, 0.055);
+      this.tone(ctx, sink.input, "triangle", 261.63, 196, 0.36, 0.045, 0.07);
+    } else {
+      this.tone(ctx, sink.input, "triangle", 220, 175, 0.16, 0.06);
+    }
   }
 
   playHurt(sourceX: number, listenerX: number): void {
@@ -397,6 +451,28 @@ class GameSoundEffectsImpl {
     const base = roomOrder === 2 ? 220 : 196;
     this.tone(ctx, musicBus, "sine", base, base * 1.005, 0.85, 0.055);
     this.tone(ctx, musicBus, "sine", base * 1.5, base * 1.5, 0.95, 0.04, 0.14);
+  }
+
+  playShopDoor(): void {
+    const ctx = SoundEngine.getContext();
+    const sfxBus = SoundEngine.getBus("sfx");
+    if (!ctx || !sfxBus) {
+      return;
+    }
+    this.tone(ctx, sfxBus, "triangle", 293.66, 329.63, 0.16, 0.065);
+    this.tone(ctx, sfxBus, "sine", 440, 444, 0.24, 0.055, 0.05);
+  }
+
+  playShopPurchase(): void {
+    const ctx = SoundEngine.getContext();
+    const sfxBus = SoundEngine.getBus("sfx");
+    if (!ctx || !sfxBus) {
+      return;
+    }
+    this.tone(ctx, sfxBus, "sine", 523.25, 526, 0.18, 0.065);
+    this.tone(ctx, sfxBus, "triangle", 659.25, 662, 0.22, 0.06, 0.06);
+    this.tone(ctx, sfxBus, "sine", 783.99, 788, 0.34, 0.065, 0.12);
+    this.tone(ctx, sfxBus, "sine", 1046.5, 1052, 0.42, 0.05, 0.18);
   }
 
   playExpeditionComplete(): void {

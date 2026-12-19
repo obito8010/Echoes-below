@@ -251,6 +251,14 @@ export const SHELTER_ASSET_MANIFEST: ShelterAssetEntry[] = [
   },
 ];
 
+export function isDebugCollidersEnabled(): boolean {
+  if (typeof window === "undefined") {
+    return false;
+  }
+  const params = new URLSearchParams(window.location.search);
+  return params.get("debugColliders") === "1" || params.get("debugOutlines") === "1";
+}
+
 /**
  * Queues all Shelter assets in Phaser preload (called from BootScene and safely idempotent).
  */
@@ -375,13 +383,21 @@ function ensureSoftMidgroundTexture(scene: Phaser.Scene): void {
   ctx.drawImage(srcImg, 0, 0, w, h, 0, 0, w, h);
   ctx.globalCompositeOperation = "destination-out";
 
-  // Open a soft atmospheric archway in the center mist so bg_far valleys & waterfalls shine through
-  const archHole = ctx.createRadialGradient(w * 0.48, h * 0.44, 60, w * 0.48, h * 0.46, 540);
-  archHole.addColorStop(0, "rgba(0,0,0,0.88)");
-  archHole.addColorStop(0.55, "rgba(0,0,0,0.52)");
+  // Open a wide feathered cathedral valley across the center mist so bg_far giant trees & waterfalls shine clearly
+  const archHole = ctx.createRadialGradient(w * 0.48, h * 0.46, 170, w * 0.48, h * 0.48, 860);
+  archHole.addColorStop(0, "rgba(0,0,0,0.96)");
+  archHole.addColorStop(0.55, "rgba(0,0,0,0.72)");
+  archHole.addColorStop(0.85, "rgba(0,0,0,0.28)");
   archHole.addColorStop(1, "rgba(0,0,0,0)");
   ctx.fillStyle = archHole;
-  ctx.fillRect(w * 0.25, 0, w * 0.46, h * 0.88);
+  ctx.fillRect(w * 0.18, 0, w * 0.62, h * 0.94);
+
+  // Also gently soften top-center canopy edge so distant giant trunks connect upward
+  const topSkyFade = ctx.createLinearGradient(0, 0, 0, h * 0.24);
+  topSkyFade.addColorStop(0, "rgba(0,0,0,0.45)");
+  topSkyFade.addColorStop(1, "rgba(0,0,0,0)");
+  ctx.fillStyle = topSkyFade;
+  ctx.fillRect(w * 0.22, 0, w * 0.56, h * 0.24);
 
   scene.textures.addCanvas(SHELTER_ASSET_KEYS.BG_MID_SOFT, canvas);
 }
@@ -417,15 +433,15 @@ function ensureSoftSafeRoomTexture(scene: Phaser.Scene): void {
 
   const vignette = ctx.createRadialGradient(
     w * 0.48,
-    h * 0.56,
-    w * 0.1,
-    w * 0.48,
     h * 0.54,
-    w * 0.48
+    w * 0.22,
+    w * 0.48,
+    h * 0.52,
+    w * 0.49
   );
-  vignette.addColorStop(0, "rgba(0,0,0,0.92)");
-  vignette.addColorStop(0.45, "rgba(0,0,0,0.62)");
-  vignette.addColorStop(0.8, "rgba(0,0,0,0.18)");
+  vignette.addColorStop(0, "rgba(0,0,0,0.98)");
+  vignette.addColorStop(0.55, "rgba(0,0,0,0.84)");
+  vignette.addColorStop(0.84, "rgba(0,0,0,0.34)");
   vignette.addColorStop(1, "rgba(0,0,0,0)");
   ctx.fillStyle = vignette;
   ctx.fillRect(0, 0, w, h);

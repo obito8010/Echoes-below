@@ -66,8 +66,14 @@ export class MainMenuScene extends Phaser.Scene {
       },
       onLocalTest: () => {
         SoundEngine.unlockFromUserGesture();
+        const params = new URLSearchParams(window.location.search);
+        const testRoom = params.get("testRoom");
+        const testSpawn = params.get("testSpawn");
+        const roomId =
+          testRoom && /^room_\d{2}$/.test(testRoom) ? testRoom : "room_01";
         this.scene.start("GameScene", {
-          roomId: "room_01",
+          roomId,
+          spawnKey: testSpawn ?? undefined,
           localTwoPlayerTest: true,
         });
       },

@@ -8,9 +8,22 @@ import type { WorldSnapshot } from "../network/GameplaySync";
 import { PlatformCollision } from "../physics/PlatformCollision";
 import { AtmosphericSystem } from "./AtmosphericSystem";
 import { AwakeningArtLayer } from "./AwakeningArtLayer";
+import { ensureAwakeningAssetsLoaded } from "./AwakeningAssetManifest";
+import { DrownedArchivesArtLayer } from "./DrownedArchivesArtLayer";
+import { ensureDrownedArchivesAssetsLoaded } from "./DrownedArchivesAssetManifest";
+import { HollowBloomArtLayer } from "./HollowBloomArtLayer";
+import { ensureHollowBloomAssetsLoaded } from "./HollowBloomAssetManifest";
+import { PassageArtLayer } from "./PassageArtLayer";
+import { PassageTrapsView } from "./PassageTrapsView";
+import { ShatteredCanopyArtLayer } from "./ShatteredCanopyArtLayer";
+import { ensureShatteredCanopyAssetsLoaded } from "./ShatteredCanopyAssetManifest";
 import type { Point2D, RoomBlueprint } from "./LevelTypes";
-import { ensureShelterAssetsLoaded } from "./ShelterAssetManifest";
+import {
+  ensureShelterAssetsLoaded,
+  isDebugCollidersEnabled,
+} from "./ShelterAssetManifest";
 import { ShelterArtLayer, type ShelterDiagnostics } from "./ShelterArtLayer";
+import { ShopArtLayer } from "./ShopArtLayer";
 import { TiledMapLoader } from "./TiledMapLoader";
 import { getClientRoomBlueprint } from "./WorldBlueprints";
 
@@ -35,10 +48,12 @@ export type RoomRenderDebugInfo = {
 export type LoadedRoom = {
   blueprint: RoomBlueprint;
   objectsView: CoopObjectsView;
+  trapsView: PassageTrapsView;
   enemies: Map<string, SentinelView>;
   listenerView: ListenerView | null;
   getDebugInfo: () => RoomRenderDebugInfo;
   triggerInteractionEffect: (effect: string, listenerX?: number) => void;
+  onSnapshot?: (snapshot: WorldSnapshot) => void;
   updateVisuals: (
     time: number,
     deltaMs: number,
@@ -91,36 +106,33 @@ export class RoomManager {
     const ownedDisplayObjects: Phaser.GameObjects.GameObject[] = [];
     let awakeningArt: AwakeningArtLayer | null = null;
     let shelterArt: ShelterArtLayer | null = null;
+    let shopArt: ShopArtLayer | null = null;
+    let passageArt: PassageArtLayer | null = null;
+    let hollowBloomArt: HollowBloomArtLayer | null = null;
+    let drownedArchivesArt: DrownedArchivesArtLayer | null = null;
+    let shatteredCanopyArt: ShatteredCanopyArtLayer | null = null;
 
     const isAwakening = Boolean(
       blueprint.theme.useAwakeningArt || blueprint.theme.artStyle === "awakening"
     );
     const isShelter = blueprint.theme.artStyle === "shelter";
+    const isShop = blueprint.theme.artStyle === "shop";
+    const isPassage = blueprint.theme.artStyle === "passage";
+    const isHollowBloom = blueprint.theme.artStyle === "hollow_bloom";
+    const isDrownedArchives = blueprint.theme.artStyle === "drowned_archives";
+    const isShatteredCanopy = blueprint.theme.artStyle === "shattered_canopy";
     let legacyThemedVisualsActive = false;
 
     if (isAwakening) {
+      await ensureAwakeningAssetsLoaded(this.scene);
       awakeningArt = new AwakeningArtLayer(this.scene);
       awakeningArt.build(
         blueprint.worldWidth,
         blueprint.worldHeight,
         blueprint.colliders,
         blueprint.waterZones[0],
-        blueprint.climbZones[0]
+        blueprint.climbZones
       );
-      for (const extraClimb of blueprint.climbZones.slice(1)) {
-        const vx = extraClimb.x + extraClimb.width / 2;
-        const g = this.scene.add.graphics().setDepth(4);
-        g.lineStyle(4, 0x355c58, 0.92);
-        g.lineBetween(vx, extraClimb.y, vx, extraClimb.y + extraClimb.height);
-        g.lineStyle(2, 0x5eead4, 0.55);
-        g.lineBetween(vx - 4, extraClimb.y + 8, vx + 4, extraClimb.y + extraClimb.height - 8);
-        g.fillStyle(0x5eead4, 0.42);
-        for (let ly = extraClimb.y + 22; ly < extraClimb.y + extraClimb.height - 14; ly += 32) {
-          g.fillEllipse(vx - 7, ly, 8, 4);
-          g.fillEllipse(vx + 7, ly + 12, 8, 4);
-        }
-        ownedDisplayObjects.push(g);
-      }
     } else if (isShelter) {
       await ensureShelterAssetsLoaded(this.scene);
       shelterArt = new ShelterArtLayer(this.scene);
@@ -129,34 +141,106 @@ export class RoomManager {
         blueprint.worldHeight,
         blueprint.colliders,
         blueprint.climbZones[0],
-        blueprint.npc ? { x: blueprint.npc.x, y: blueprint.npc.y } : { x: 1050, y: 760 },
-        blueprint.waterZones[0]
+        blueprint.npc ? { x: blueprint.npc.x, y: blueprint.npc.y } : { x: 1235, y: 535 },
+        blueprint.waterZones[0],
+        {
+          climbZones: blueprint.climbZones,
+          waterZones: blueprint.waterZones,
+          checkpointPos: blueprint.checkpoints[0]
+            ? { x: blueprint.checkpoints[0].x, y: blueprint.checkpoints[0].y }
+            : { x: 1190, y: 805 },
+          trainingTargets:
+            blueprint.trainingTargets ??
+            (blueprint.trainingTarget ? [blueprint.trainingTarget] : []),
+        }
       );
-      for (const extraClimb of blueprint.climbZones.slice(1)) {
-        const vx = extraClimb.x + extraClimb.width / 2;
-        const g = this.scene.add.graphics().setDepth(4);
-        g.lineStyle(4, 0x3c5e59, 0.9);
-        g.lineBetween(vx, extraClimb.y, vx, extraClimb.y + extraClimb.height);
-        g.lineStyle(2, 0x5eead4, 0.45);
-        g.lineBetween(vx - 3, extraClimb.y + 8, vx + 3, extraClimb.y + extraClimb.height - 8);
-        ownedDisplayObjects.push(g);
-      }
+    } else if (isShop) {
+      await ensureShelterAssetsLoaded(this.scene);
+      shopArt = new ShopArtLayer(this.scene);
+      shopArt.build(
+        blueprint.worldWidth,
+        blueprint.worldHeight,
+        blueprint.colliders,
+        blueprint.npc ? { x: blueprint.npc.x, y: blueprint.npc.y } : { x: 910, y: 580 }
+      );
+    } else if (isPassage) {
+      await ensureShelterAssetsLoaded(this.scene);
+      passageArt = new PassageArtLayer(this.scene);
+      passageArt.build(blueprint);
+    } else if (isHollowBloom) {
+      await ensureHollowBloomAssetsLoaded(this.scene);
+      hollowBloomArt = new HollowBloomArtLayer(this.scene);
+      hollowBloomArt.build(blueprint);
+    } else if (isDrownedArchives) {
+      await ensureDrownedArchivesAssetsLoaded(this.scene);
+      drownedArchivesArt = new DrownedArchivesArtLayer(this.scene);
+      drownedArchivesArt.build(blueprint);
+    } else if (isShatteredCanopy) {
+      await ensureShatteredCanopyAssetsLoaded(this.scene);
+      shatteredCanopyArt = new ShatteredCanopyArtLayer(this.scene);
+      shatteredCanopyArt.build(blueprint);
     } else {
       legacyThemedVisualsActive = true;
       this.buildThemedRoomVisuals(blueprint, ownedDisplayObjects);
     }
 
     const atmosphereOptions = {
-      includeParallaxBackdrop: !isAwakening && !isShelter,
-      includeFog: !isAwakening,
-      includeDustMotes: !isAwakening && !isShelter,
-      includeWaterEffects: !isAwakening && !isShelter,
-      includeMushroomsAndPlants: !isAwakening && !isShelter,
-      includeDistantCreatures: true,
+      includeParallaxBackdrop:
+        !isAwakening &&
+        !isShelter &&
+        !isShop &&
+        !isPassage &&
+        !isHollowBloom &&
+        !isDrownedArchives &&
+        !isShatteredCanopy,
+      includeFog:
+        !isAwakening &&
+        !isShelter &&
+        !isShop &&
+        !isPassage &&
+        !isHollowBloom &&
+        !isDrownedArchives &&
+        !isShatteredCanopy,
+      includeDustMotes:
+        !isAwakening &&
+        !isShelter &&
+        !isShop &&
+        !isPassage &&
+        !isHollowBloom &&
+        !isDrownedArchives &&
+        !isShatteredCanopy,
+      includeWaterEffects:
+        !isAwakening &&
+        !isShelter &&
+        !isShop &&
+        !isPassage &&
+        !isHollowBloom &&
+        !isDrownedArchives &&
+        !isShatteredCanopy,
+      includeMushroomsAndPlants:
+        !isAwakening &&
+        !isShelter &&
+        !isShop &&
+        !isPassage &&
+        !isHollowBloom &&
+        !isDrownedArchives &&
+        !isShatteredCanopy,
+      includeDistantCreatures:
+        !isShelter &&
+        !isAwakening &&
+        !isShop &&
+        !isPassage &&
+        !isHollowBloom &&
+        !isDrownedArchives &&
+        !isShatteredCanopy,
       includeDynamicLighting: true,
     };
     const atmosphere = new AtmosphericSystem(this.scene);
     atmosphere.build(blueprint, atmosphereOptions);
+
+    if (isDebugCollidersEnabled()) {
+      this.buildDebugColliderOverlay(blueprint, ownedDisplayObjects);
+    }
 
     // 3. Render shared metal floor grates and root-shadow hiding alcoves
     this.buildAcousticAndStealthZones(blueprint, ownedDisplayObjects);
@@ -166,6 +250,11 @@ export class RoomManager {
       this.scene,
       blueprint,
       this.collision.getGroup()
+    );
+    const trapsView = new PassageTrapsView(
+      this.scene,
+      blueprint,
+      this.collision
     );
 
     const enemies = new Map<string, SentinelView>();
@@ -184,6 +273,7 @@ export class RoomManager {
     const loaded: LoadedRoom = {
       blueprint,
       objectsView,
+      trapsView,
       enemies,
       listenerView,
       getDebugInfo: () => ({
@@ -196,8 +286,12 @@ export class RoomManager {
         shelterDiagnostics: shelterArt?.getDiagnostics() ?? null,
       }),
       triggerInteractionEffect: (effect: string, listenerX?: number) => {
-        if (effect === "npc_talk") {
+        if (effect === "npc_talk" || effect === "shop_open") {
           shelterArt?.playCaretakerReaction();
+          shopArt?.playReaction();
+        } else if (effect === "echo_nest_heal") {
+          shelterArt?.playEchoNestPulse();
+          objectsView.playCrystalPulse(listenerX);
         } else if (effect === "lever_pulled" || effect === "shortcut_opened") {
           // Visual + audio confirmation happens smoothly when persistent worldState applies.
           this.scene.cameras.main.shake(90, 0.0022);
@@ -205,14 +299,23 @@ export class RoomManager {
           objectsView.playCrystalPulse(listenerX);
         }
       },
+      onSnapshot: (snapshot: WorldSnapshot) => {
+        drownedArchivesArt?.applySnapshot(snapshot);
+        shatteredCanopyArt?.applySnapshot(snapshot);
+      },
       updateVisuals: (
         time: number,
         deltaMs: number,
         localFocus?: Point2D | null,
         partnerFocus?: Point2D | null
       ) => {
-        awakeningArt?.update(deltaMs);
+        awakeningArt?.update(deltaMs, localFocus, partnerFocus);
         shelterArt?.update(deltaMs);
+        shopArt?.update(deltaMs);
+        passageArt?.update(deltaMs);
+        hollowBloomArt?.update(deltaMs);
+        drownedArchivesArt?.update(deltaMs, blueprint.currentZones, trapsView.getSimTimeMs());
+        shatteredCanopyArt?.update(deltaMs, blueprint.waterZones);
         atmosphere.update(deltaMs, localFocus, partnerFocus);
         for (const enemy of enemies.values()) {
           enemy.update(time, deltaMs);
@@ -222,8 +325,14 @@ export class RoomManager {
       unload: () => {
         awakeningArt?.destroy();
         shelterArt?.destroy();
+        shopArt?.destroy();
+        passageArt?.destroy();
+        hollowBloomArt?.destroy();
+        drownedArchivesArt?.destroy();
+        shatteredCanopyArt?.destroy();
         atmosphere.destroy();
         objectsView.destroy();
+        trapsView.destroy();
         listenerView?.destroy();
         for (const enemy of enemies.values()) {
           enemy.destroy();
@@ -247,6 +356,8 @@ export class RoomManager {
     }
 
     this.activeRoom.objectsView.applySnapshot(snapshot, listenerX);
+    this.activeRoom.trapsView.applySnapshot(snapshot);
+    this.activeRoom.onSnapshot?.(snapshot);
     for (const enemyState of snapshot.enemies) {
       const view = this.activeRoom.enemies.get(enemyState.id);
       view?.applySnapshot(enemyState);
@@ -267,13 +378,18 @@ export class RoomManager {
     blueprint: RoomBlueprint,
     owned: Phaser.GameObjects.GameObject[]
   ): void {
-    const gfx = this.scene.add.graphics().setDepth(4);
+    const isHollowBloom = blueprint.theme.artStyle === "hollow_bloom";
+    const isDrownedArchives = blueprint.theme.artStyle === "drowned_archives";
+    const gfx = this.scene.add.graphics().setDepth(isHollowBloom || isDrownedArchives ? 1.5 : 4);
+    const isAwakening = Boolean(
+      blueprint.theme.useAwakeningArt || blueprint.theme.artStyle === "awakening"
+    );
 
-    // Resonant metal floor grates (bright slate-amber ribs)
+    // Resonant metal floor grates
     for (const m of blueprint.metalZones) {
-      gfx.fillStyle(0x334155, 0.92);
+      gfx.fillStyle(isAwakening ? 0x2f2a24 : isHollowBloom ? 0x241e38 : 0x334155, 0.9);
       gfx.fillRect(m.x, m.y + 10, m.width, 10);
-      gfx.lineStyle(1.5, 0xfbbf24, 0.55);
+      gfx.lineStyle(1.4, isAwakening ? 0x78654b : isHollowBloom ? 0x72599e : 0xfbbf24, isAwakening ? 0.48 : 0.45);
       gfx.strokeRect(m.x, m.y + 10, m.width, 10);
       for (let rx = m.x + 12; rx < m.x + m.width - 8; rx += 16) {
         gfx.beginPath();
@@ -283,14 +399,38 @@ export class RoomManager {
       }
     }
 
-    // Dark root-shadow hiding alcoves
-    for (const h of blueprint.hideZones) {
-      gfx.fillStyle(0x03070b, 0.72);
-      gfx.fillRoundedRect(h.x, h.y, h.width, h.height, { tl: 24, tr: 24, bl: 0, br: 0 });
-      gfx.lineStyle(1.5, 0x334155, 0.45);
-      gfx.strokeRoundedRect(h.x, h.y, h.width, h.height, { tl: 24, tr: 24, bl: 0, br: 0 });
+    // Dark root-shadow hiding alcoves (suppressed in Hollow Bloom so painted root alcoves replace dark boxes)
+    if (!isHollowBloom) {
+      for (const h of blueprint.hideZones) {
+        gfx.fillStyle(0x03070b, isAwakening ? 0.58 : 0.72);
+        gfx.fillRoundedRect(h.x, h.y, h.width, h.height, { tl: 24, tr: 24, bl: 0, br: 0 });
+        if (!isAwakening) {
+          gfx.lineStyle(1.5, 0x334155, 0.45);
+          gfx.strokeRoundedRect(h.x, h.y, h.width, h.height, { tl: 24, tr: 24, bl: 0, br: 0 });
+        }
+      }
     }
 
+    owned.push(gfx);
+  }
+
+  private buildDebugColliderOverlay(
+    blueprint: RoomBlueprint,
+    owned: Phaser.GameObjects.GameObject[]
+  ): void {
+    const gfx = this.scene.add.graphics().setDepth(45);
+    gfx.lineStyle(2, 0x22d3ee, 0.85);
+    for (const c of blueprint.colliders) {
+      gfx.strokeRect(c.left, c.top, c.width, c.height);
+    }
+    gfx.lineStyle(2, 0xfbbf24, 0.85);
+    for (const cz of blueprint.climbZones) {
+      gfx.strokeRect(cz.x, cz.y, cz.width, cz.height);
+    }
+    gfx.lineStyle(2, 0x38bdf8, 0.85);
+    for (const t of blueprint.transitions) {
+      gfx.strokeRect(t.x - t.width / 2, t.y, t.width, t.height);
+    }
     owned.push(gfx);
   }
 

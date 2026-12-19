@@ -1,6 +1,8 @@
 import Phaser from "phaser";
 import { GameSoundEffects } from "../audio/GameSoundEffects";
 import type { RoomBlueprint, TransitionDirection } from "../levels/LevelTypes";
+import { AWAKENING_ASSET_KEYS } from "../levels/AwakeningAssetManifest";
+import { SHELTER_ASSET_KEYS } from "../levels/ShelterAssetManifest";
 import type { WorldSnapshot } from "../network/GameplaySync";
 
 type TransitionVisual = {
@@ -8,6 +10,7 @@ type TransitionVisual = {
   x: number;
   requiresDoor: boolean;
   requiredFlag?: string;
+  triggerMode?: "touch" | "interact";
   direction?: TransitionDirection;
   arch: Phaser.GameObjects.Rectangle;
   lanternLeft: Phaser.GameObjects.Arc;
@@ -25,6 +28,15 @@ type SecretVisual = {
   revealed: boolean;
 };
 
+type ShardVisual = {
+  id: string;
+  x: number;
+  y: number;
+  container: Phaser.GameObjects.Container;
+  bobTween: Phaser.Tweens.Tween;
+  collected: boolean;
+};
+
 type LeverVisual = {
   id: string;
   x: number;
@@ -38,9 +50,10 @@ type ShortcutWallVisual = {
   id: string;
   x: number;
   flagId: string;
-  kind: "breakable" | "gate" | "root_barrier";
+  kind: "breakable" | "gate" | "root_barrier" | "echo_bridge";
   wallRect: Phaser.GameObjects.Rectangle;
   detailGfx: Phaser.GameObjects.Graphics;
+  artOverlay: Phaser.GameObjects.Image | null;
   body: Phaser.Physics.Arcade.StaticBody;
   isOpen: boolean;
 };
@@ -66,8 +79,10 @@ export class CoopObjectsView {
 
   private readonly plateABox: Phaser.GameObjects.Rectangle | null = null;
   private readonly plateAGlow: Phaser.GameObjects.Ellipse | null = null;
+  private readonly plateARune: Phaser.GameObjects.Arc | null = null;
   private readonly plateBBox: Phaser.GameObjects.Rectangle | null = null;
   private readonly plateBGlow: Phaser.GameObjects.Ellipse | null = null;
+  private readonly plateBRune: Phaser.GameObjects.Arc | null = null;
 
   private readonly conduitA: Phaser.GameObjects.Graphics | null = null;
   private readonly conduitB: Phaser.GameObjects.Graphics | null = null;
@@ -76,11 +91,13 @@ export class CoopObjectsView {
   private readonly crystalHalo: Phaser.GameObjects.Arc | null = null;
 
   private readonly doorRect: Phaser.GameObjects.Rectangle | null = null;
+  private readonly doorArtOverlay: Phaser.GameObjects.Image | null = null;
   private readonly doorSealLeft: Phaser.GameObjects.Arc | null = null;
   private readonly doorSealRight: Phaser.GameObjects.Arc | null = null;
   private readonly doorBody: Phaser.Physics.Arcade.StaticBody | null = null;
   private readonly doorOpenY: number = 0;
   private isDoorOpen = false;
+  private hasAppliedInitialSnapshot = false;
   private prevPlateA = false;
   private prevPlateB = false;
 
@@ -89,44 +106,187 @@ export class CoopObjectsView {
   private readonly transitions: TransitionVisual[] = [];
   private readonly checkpoints: CheckpointVisual[] = [];
   private readonly secrets: SecretVisual[] = [];
-  private trainingRig: Phaser.GameObjects.Container | null = null;
-  private trainingRune: Phaser.GameObjects.Arc | null = null;
-  private lastTrainingHitTimestamp = 0;
+  private readonly shards: ShardVisual[] = [];
+  private readonly trainingRigs = new Map<
+    string,
+    {
+      rig: Phaser.GameObjects.Container;
+      rune: Phaser.GameObjects.Arc;
+      defaultFill: number;
+    }
+  >();
+  private readonly lastTrainingHitsById = new Map<string, number>();
+
+  private resonanceView: {
+    amberHalo: Phaser.GameObjects.Arc;
+    amberCrystal: Phaser.GameObjects.Image | Phaser.GameObjects.Polygon;
+    cyanHalo: Phaser.GameObjects.Arc;
+    cyanCrystal: Phaser.GameObjects.Image | Phaser.GameObjects.Polygon;
+    centerHalo: Phaser.GameObjects.Arc;
+    conduitGfx: Phaser.GameObjects.Graphics;
+    amberX: number;
+    amberY: number;
+    cyanX: number;
+    cyanY: number;
+    centerX: number;
+    centerY: number;
+    gateX: number;
+    lastFeedbackSeq: number;
+    lastSolved: boolean;
+  } | null = null;
 
   constructor(
     private readonly scene: Phaser.Scene,
     private readonly blueprint: RoomBlueprint,
     solidGroup: Phaser.Physics.Arcade.StaticGroup
   ) {
+    const isShelterRoom = Boolean(blueprint.isShelter);
+    const isAwakeningRoom = Boolean(
+      !isShelterRoom && (blueprint.theme.useAwakeningArt || blueprint.theme.artStyle === "awakening")
+    );
+    const isShopRoom = blueprint.theme.artStyle === "shop";
+    const isPassageRoom = blueprint.theme.artStyle === "passage";
+    const isHollowBloomRoom = blueprint.theme.artStyle === "hollow_bloom";
+    const isArtisticRoom = Boolean(
+      isShelterRoom || isAwakeningRoom || isShopRoom || isPassageRoom || isHollowBloomRoom
+    );
+
+    const hasPlatformAtlas =
+      scene.textures.exists(SHELTER_ASSET_KEYS.PLATFORM_TILES) &&
+      scene.textures.get(SHELTER_ASSET_KEYS.PLATFORM_TILES).has("plat_stone_steps");
+    const hasClimbAtlas =
+      scene.textures.exists(SHELTER_ASSET_KEYS.CLIMB_ROOTS) &&
+      scene.textures.get(SHELTER_ASSET_KEYS.CLIMB_ROOTS).has("climb_vine_twisted");
+    const hasAwakeningTempleAtlas =
+      isAwakeningRoom &&
+      scene.textures.exists(AWAKENING_ASSET_KEYS.TEMPLE_PACK) &&
+      scene.textures.get(AWAKENING_ASSET_KEYS.TEMPLE_PACK).has("awk_golden_doorway");
+
     const pA = blueprint.plates[0] ?? null;
     const pB = blueprint.plates[1] ?? null;
 
     if (pA) {
       this.plateAGlow = this.track(
         scene.add
-          .ellipse(pA.x, pA.y + 4, pA.width * 1.2, 22, 0x2dd4bf, 0.14)
+          .ellipse(
+            pA.x,
+            pA.y + 4,
+            pA.width * 1.15,
+            20,
+            isArtisticRoom ? 0xd97706 : 0x2dd4bf,
+            isArtisticRoom ? 0.14 : 0.14
+          )
           .setDepth(4)
       );
       this.plateABox = this.track(
         scene.add
-          .rectangle(pA.x, pA.y + pA.height / 2, pA.width, pA.height, 0x162a33)
-          .setStrokeStyle(2, 0x5eead4, 0.75)
-          .setDepth(5)
+          .rectangle(
+            pA.x,
+            pA.y + pA.height / 2,
+            isAwakeningRoom && hasAwakeningTempleAtlas ? pA.width * 0.62 : pA.width,
+            isAwakeningRoom && hasAwakeningTempleAtlas ? 6 : pA.height,
+            isArtisticRoom ? 0x27231d : 0x162a33,
+            isAwakeningRoom && hasAwakeningTempleAtlas ? 0.08 : 1
+          )
+          .setStrokeStyle(
+            1.5,
+            isArtisticRoom ? 0x786952 : 0x5eead4,
+            isAwakeningRoom && hasAwakeningTempleAtlas ? 0.16 : isArtisticRoom ? 0.72 : 0.75
+          )
+          .setDepth(isAwakeningRoom && hasAwakeningTempleAtlas ? 5.18 : 5)
       );
+      if (isAwakeningRoom && hasAwakeningTempleAtlas) {
+        this.track(
+          scene.add
+            .image(pA.x, pA.y + pA.height + 2, AWAKENING_ASSET_KEYS.TEMPLE_PACK, "awk_sun_pedestal")
+            .setOrigin(0.5, 1)
+            .setDisplaySize(84, 58)
+            .setDepth(5.08)
+        );
+        this.plateARune = this.track(
+          scene.add
+            .circle(pA.x, pA.y + pA.height - 20, 7, 0xfbbf24, 0.22)
+            .setStrokeStyle(1.4, 0xfbbf24, 0.45)
+            .setDepth(5.22)
+        );
+      } else if (isAwakeningRoom && hasPlatformAtlas) {
+        this.track(
+          scene.add
+            .image(pA.x, pA.y + pA.height + 2, SHELTER_ASSET_KEYS.PLATFORM_TILES, "plat_stone_steps")
+            .setOrigin(0.5, 0.72)
+            .setDisplaySize(pA.width + 24, 28)
+            .setTint(0x9ca69a)
+            .setDepth(4.8)
+        );
+        this.plateARune = this.track(
+          scene.add
+            .circle(pA.x, pA.y + pA.height * 0.45, 7, 0x452b12, 0.92)
+            .setStrokeStyle(1.8, 0xfbbf24, 0.68)
+            .setDepth(5.2)
+        );
+      }
     }
 
     if (pB) {
       this.plateBGlow = this.track(
         scene.add
-          .ellipse(pB.x, pB.y + 4, pB.width * 1.2, 22, 0x2dd4bf, 0.14)
+          .ellipse(
+            pB.x,
+            pB.y + 4,
+            pB.width * 1.15,
+            20,
+            isAwakeningRoom ? 0x2dd4bf : isArtisticRoom ? 0xd97706 : 0x2dd4bf,
+            isArtisticRoom ? 0.14 : 0.14
+          )
           .setDepth(4)
       );
       this.plateBBox = this.track(
         scene.add
-          .rectangle(pB.x, pB.y + pB.height / 2, pB.width, pB.height, 0x162a33)
-          .setStrokeStyle(2, 0x5eead4, 0.75)
-          .setDepth(5)
+          .rectangle(
+            pB.x,
+            pB.y + pB.height / 2,
+            isAwakeningRoom && hasAwakeningTempleAtlas ? pB.width * 0.62 : pB.width,
+            isAwakeningRoom && hasAwakeningTempleAtlas ? 6 : pB.height,
+            isArtisticRoom ? 0x222926 : 0x162a33,
+            isAwakeningRoom && hasAwakeningTempleAtlas ? 0.08 : 1
+          )
+          .setStrokeStyle(
+            1.5,
+            isAwakeningRoom ? 0x4d8a84 : isArtisticRoom ? 0x786952 : 0x5eead4,
+            isAwakeningRoom && hasAwakeningTempleAtlas ? 0.16 : isArtisticRoom ? 0.78 : 0.75
+          )
+          .setDepth(isAwakeningRoom && hasAwakeningTempleAtlas ? 5.18 : 5)
       );
+      if (isAwakeningRoom && hasAwakeningTempleAtlas) {
+        this.track(
+          scene.add
+            .image(pB.x, pB.y + pB.height + 2, AWAKENING_ASSET_KEYS.TEMPLE_PACK, "awk_moon_pedestal")
+            .setOrigin(0.5, 1)
+            .setDisplaySize(86, 62)
+            .setDepth(5.08)
+        );
+        this.plateBRune = this.track(
+          scene.add
+            .circle(pB.x, pB.y + pB.height - 20, 7, 0x38bdf8, 0.22)
+            .setStrokeStyle(1.4, 0x38bdf8, 0.45)
+            .setDepth(5.22)
+        );
+      } else if (isAwakeningRoom && hasPlatformAtlas) {
+        this.track(
+          scene.add
+            .image(pB.x, pB.y + pB.height + 2, SHELTER_ASSET_KEYS.PLATFORM_TILES, "plat_stone_steps")
+            .setOrigin(0.5, 0.72)
+            .setDisplaySize(pB.width + 24, 28)
+            .setTint(0x9ca69a)
+            .setDepth(4.8)
+        );
+        this.plateBRune = this.track(
+          scene.add
+            .circle(pB.x, pB.y + pB.height * 0.45, 7, 0x16383b, 0.92)
+            .setStrokeStyle(1.8, 0x5eead4, 0.68)
+            .setDepth(5.2)
+        );
+      }
     }
 
     // Sealed Ancient Door (optional in interconnected non-door regions)
@@ -137,61 +297,140 @@ export class CoopObjectsView {
 
       this.doorRect = this.track(
         scene.add
-          .rectangle(d.x, doorCenterY, d.width, d.height, 0x152730)
-          .setStrokeStyle(2.5, 0x457d8a, 0.95)
+          .rectangle(
+            d.x,
+            doorCenterY,
+            d.width,
+            d.height,
+            isArtisticRoom ? 0x211e1a : 0x152730
+          )
+          .setStrokeStyle(
+            2,
+            isArtisticRoom ? 0x62594a : 0x457d8a,
+            isArtisticRoom ? 0.85 : 0.95
+          )
           .setDepth(5)
       );
       scene.physics.add.existing(this.doorRect, true);
       solidGroup.add(this.doorRect);
       this.doorBody = this.doorRect.body as Phaser.Physics.Arcade.StaticBody;
 
+      if (isAwakeningRoom && hasAwakeningTempleAtlas) {
+        this.doorRect.setFillStyle(0x161b18, 0).setStrokeStyle(0, 0xfbbf24, 0);
+        this.doorArtOverlay = this.track(
+          scene.add
+            .image(d.x, doorCenterY, AWAKENING_ASSET_KEYS.TEMPLE_PACK, "awk_golden_doorway")
+            .setOrigin(0.5, 0.5)
+            .setDisplaySize(176, 224)
+            .setDepth(5.4)
+        );
+      } else if (
+        isAwakeningRoom &&
+        hasPlatformAtlas &&
+        scene.textures.get(SHELTER_ASSET_KEYS.PLATFORM_TILES).has("plat_pillar_wall")
+      ) {
+        this.doorArtOverlay = this.track(
+          scene.add
+            .image(d.x, doorCenterY, SHELTER_ASSET_KEYS.PLATFORM_TILES, "plat_pillar_wall")
+            .setOrigin(0.5, 0.5)
+            .setDisplaySize(d.width + 10, d.height + 4)
+            .setTint(0x8c968b)
+            .setDepth(5.2)
+        );
+      }
+
       this.doorSealLeft = this.track(
         scene.add
-          .circle(d.x - 9, doorCenterY - 18, 7, 0x1e3a46, 0.9)
-          .setStrokeStyle(2, 0x5eead4, 0.45)
+          .circle(
+            isAwakeningRoom && hasAwakeningTempleAtlas ? d.x - 16 : d.x - 9,
+            isAwakeningRoom && hasAwakeningTempleAtlas ? doorCenterY + 6 : doorCenterY - 18,
+            isAwakeningRoom && hasAwakeningTempleAtlas ? 4.5 : 7,
+            isArtisticRoom ? 0x473827 : 0x1e3a46,
+            isAwakeningRoom && hasAwakeningTempleAtlas ? 0.72 : 0.95
+          )
+          .setStrokeStyle(
+            1.6,
+            isArtisticRoom ? 0xd97706 : 0x5eead4,
+            0.78
+          )
           .setDepth(6)
       );
       this.doorSealRight = this.track(
         scene.add
-          .circle(d.x + 9, doorCenterY + 18, 7, 0x1e3a46, 0.9)
-          .setStrokeStyle(2, 0x5eead4, 0.45)
+          .circle(
+            isAwakeningRoom && hasAwakeningTempleAtlas ? d.x + 16 : d.x + 9,
+            isAwakeningRoom && hasAwakeningTempleAtlas ? doorCenterY + 6 : doorCenterY + 18,
+            isAwakeningRoom && hasAwakeningTempleAtlas ? 4.5 : 7,
+            isAwakeningRoom ? 0x16383b : isArtisticRoom ? 0x473827 : 0x1e3a46,
+            isAwakeningRoom && hasAwakeningTempleAtlas ? 0.72 : 0.95
+          )
+          .setStrokeStyle(
+            1.6,
+            isAwakeningRoom ? 0x5eead4 : isArtisticRoom ? 0xd97706 : 0x5eead4,
+            0.78
+          )
           .setDepth(6)
       );
 
       if (pA) {
-        this.conduitA = this.track(scene.add.graphics().setDepth(3));
+        this.conduitA = this.track(scene.add.graphics().setDepth(4.95));
         this.drawConduit(
           this.conduitA,
           pA.x,
           pA.y + pA.height,
-          d.x - 10,
-          d.y + 88,
-          false
+          d.x - 16,
+          d.y + 128,
+          false,
+          isAwakeningRoom ? 0xfbbf24 : 0x5eead4,
+          isAwakeningRoom ? 778 : undefined
         );
       }
       if (pB) {
-        this.conduitB = this.track(scene.add.graphics().setDepth(3));
+        this.conduitB = this.track(scene.add.graphics().setDepth(4.95));
         this.drawConduit(
           this.conduitB,
           pB.x,
           pB.y + pB.height,
-          d.x - 10,
-          d.y + 132,
-          false
+          d.x + 16,
+          d.y + 128,
+          false,
+          isAwakeningRoom ? 0x38bdf8 : 0x5eead4,
+          isAwakeningRoom ? 790 : undefined
         );
       }
     }
 
-    // Resonance Crystal (optional)
+    // Resonance Crystal (hand-painted stone pedestal altar in Awakening, Echo Nest cradle in Shelter)
     if (blueprint.crystal) {
       const c = blueprint.crystal;
+      const useAwakeningAltar =
+        isAwakeningRoom &&
+        scene.textures.exists(AWAKENING_ASSET_KEYS.NATURE_RUINS) &&
+        scene.textures.get(AWAKENING_ASSET_KEYS.NATURE_RUINS).has("awk_crystal_altar");
       this.crystalHalo = this.track(
-        scene.add.circle(c.x, c.y - 24, 30, 0x67e8f9, 0.16).setDepth(4)
+        scene.add
+          .circle(c.x, c.y - (isShelterRoom ? 44 : 34), isShelterRoom ? 42 : 38, 0x67e8f9, 0.16)
+          .setDepth(4)
       );
+      if (useAwakeningAltar) {
+        this.track(
+          scene.add
+            .image(c.x, c.y + 4, AWAKENING_ASSET_KEYS.NATURE_RUINS, "awk_crystal_altar")
+            .setOrigin(0.5, 1)
+            .setDisplaySize(78, 84)
+            .setDepth(4.9)
+        );
+      }
       this.crystalShape = this.track(
         scene.add
-          .polygon(c.x, c.y - 24, [0, -22, 14, 0, 0, 22, -14, 0], 0x164e63, 0.95)
-          .setStrokeStyle(2, 0x67e8f9, 0.95)
+          .polygon(
+            c.x,
+            c.y - (isShelterRoom ? 44 : 28),
+            [0, -22, 14, 0, 0, 22, -14, 0],
+            0x164e63,
+            isShelterRoom || useAwakeningAltar ? 0 : 0.95
+          )
+          .setStrokeStyle(isShelterRoom || useAwakeningAltar ? 0 : 2, 0x67e8f9, isShelterRoom || useAwakeningAltar ? 0 : 0.95)
           .setDepth(5)
       );
     }
@@ -199,26 +438,64 @@ export class CoopObjectsView {
     // Mechanical Levers
     for (const lv of blueprint.levers ?? []) {
       this.track(
-        scene.add.circle(lv.x, lv.y - 14, 28, 0x2dd4bf, 0.1).setDepth(3)
+        scene.add
+          .circle(
+            lv.x,
+            lv.y - 14,
+            24,
+            isShelterRoom ? 0xf59e0b : 0x2dd4bf,
+            isShelterRoom ? 0.06 : 0.1
+          )
+          .setDepth(3)
       );
       this.track(
         scene.add
-          .rectangle(lv.x, lv.y - 8, 36, 16, 0x1c2b33)
-          .setStrokeStyle(1.5, 0x456b78, 0.9)
+          .rectangle(
+            lv.x,
+            lv.y - 8,
+            34,
+            14,
+            isShelterRoom ? 0x291f17 : 0x1c2b33
+          )
+          .setStrokeStyle(
+            1.5,
+            isShelterRoom ? 0x6b533e : 0x456b78,
+            isShelterRoom ? 0.75 : 0.9
+          )
           .setDepth(4)
       );
       const handle = this.track(
         scene.add
-          .rectangle(lv.x, lv.y - 14, 6, 36, 0x64748b)
+          .rectangle(
+            lv.x,
+            lv.y - 13,
+            6,
+            34,
+            isShelterRoom ? 0x78614a : 0x64748b
+          )
           .setOrigin(0.5, 1)
           .setAngle(-28)
-          .setStrokeStyle(1, 0x94a3b8, 0.85)
+          .setStrokeStyle(
+            1,
+            isShelterRoom ? 0xa68967 : 0x94a3b8,
+            0.85
+          )
           .setDepth(5)
       );
       const orb = this.track(
         scene.add
-          .circle(lv.x, lv.y - 50, 7, 0x1e3a46, 0.9)
-          .setStrokeStyle(1.5, 0x5eead4, 0.65)
+          .circle(
+            lv.x,
+            lv.y - 47,
+            6,
+            isShelterRoom ? 0x92400e : 0x1e3a46,
+            0.9
+          )
+          .setStrokeStyle(
+            1.2,
+            isShelterRoom ? 0xfbbf24 : 0x5eead4,
+            isShelterRoom ? 0.65 : 0.65
+          )
           .setDepth(6)
       );
       this.levers.push({
@@ -234,56 +511,130 @@ export class CoopObjectsView {
     // Unlockable Shortcut Walls / Gates / Root Barriers
     for (const sw of blueprint.shortcutWalls ?? []) {
       const centerY = sw.y + sw.height / 2;
-      const fill =
-        sw.kind === "gate"
+      const fill = isArtisticRoom
+        ? sw.kind === "gate"
+          ? 0x1d1612
+          : sw.kind === "root_barrier"
+            ? 0x261d14
+            : 0x241b14
+        : sw.kind === "gate"
           ? 0x15222b
           : sw.kind === "root_barrier"
             ? 0x1a261f
             : 0x222933;
-      const stroke =
-        sw.kind === "gate"
+      const stroke = isArtisticRoom
+        ? sw.kind === "gate"
+          ? 0x6b5239
+          : 0x7c5b3b
+        : sw.kind === "gate"
           ? 0x5eead4
           : sw.kind === "root_barrier"
             ? 0x4ade80
             : 0xf59e0b;
 
+      const usePassagePillarArt = (isPassageRoom || isHollowBloomRoom) && hasPlatformAtlas && sw.kind === "gate";
+      const useAwakeningRootArt = isAwakeningRoom && hasClimbAtlas && sw.kind === "root_barrier";
+      const hideShortcutRect = usePassagePillarArt || useAwakeningRootArt;
       const wallRect = this.track(
         scene.add
-          .rectangle(sw.x, centerY, sw.width, sw.height, fill, 0.95)
-          .setStrokeStyle(2, stroke, 0.78)
+          .rectangle(sw.x, centerY, sw.width, sw.height, fill, hideShortcutRect ? 0 : 0.94)
+          .setStrokeStyle(
+            hideShortcutRect ? 0 : isArtisticRoom ? 1.5 : 2,
+            stroke,
+            hideShortcutRect ? 0 : isArtisticRoom ? 0.62 : 0.78
+          )
           .setDepth(5)
       );
       scene.physics.add.existing(wallRect, true);
       solidGroup.add(wallRect);
       const body = wallRect.body as Phaser.Physics.Arcade.StaticBody;
 
-      const detailGfx = this.track(scene.add.graphics().setDepth(6));
+      const detailGfx = this.track(
+        scene.add.graphics().setDepth(useAwakeningRootArt ? 5.22 : 6)
+      );
       if (sw.kind === "gate") {
-        detailGfx.lineStyle(3, 0x67e8f9, 0.48);
+        detailGfx.lineStyle(
+          3,
+          isArtisticRoom ? 0x5c4632 : 0x67e8f9,
+          isArtisticRoom ? 0.85 : 0.48
+        );
         for (let bx = sw.x - sw.width * 0.28; bx <= sw.x + sw.width * 0.28; bx += 12) {
           detailGfx.lineBetween(bx, sw.y + 8, bx, sw.y + sw.height - 8);
         }
+        if (isArtisticRoom) {
+          detailGfx.fillStyle(0xd97706, 0.75);
+          detailGfx.fillCircle(sw.x, centerY, 5);
+        }
       } else {
-        detailGfx.lineStyle(2, stroke, 0.72);
+        detailGfx.lineStyle(
+          2,
+          usePassagePillarArt ? 0x38bdf8 : isArtisticRoom ? 0x926841 : stroke,
+          usePassagePillarArt ? 0.48 : isArtisticRoom ? 0.62 : 0.72
+        );
         detailGfx.lineBetween(
-          sw.x - sw.width * 0.3,
+          sw.x - sw.width * 0.22,
           sw.y + 18,
-          sw.x + sw.width * 0.25,
+          sw.x + sw.width * 0.18,
           centerY - 10
         );
         detailGfx.lineBetween(
-          sw.x + sw.width * 0.25,
+          sw.x + sw.width * 0.18,
           centerY - 10,
-          sw.x - sw.width * 0.2,
+          sw.x - sw.width * 0.16,
           sw.y + sw.height - 20
         );
         detailGfx.lineBetween(
-          sw.x - sw.width * 0.1,
+          sw.x - sw.width * 0.08,
           centerY + 8,
-          sw.x + sw.width * 0.32,
+          sw.x + sw.width * 0.22,
           sw.y + sw.height * 0.72
         );
       }
+
+      const isEchoBridge = sw.kind === "echo_bridge";
+      if (isEchoBridge) {
+        body.enable = false;
+        wallRect.setFillStyle(0xc084fc, 0.16);
+        wallRect.setStrokeStyle(1.5, 0xf0abfc, 0.52);
+        detailGfx.clear();
+        detailGfx.lineStyle(2, 0xe879f9, 0.45);
+        detailGfx.strokeRect(sw.x - sw.width * 0.48, sw.y + 4, sw.width * 0.96, sw.height - 8);
+      }
+
+      const artOverlay =
+        isEchoBridge
+          ? null
+          : (isPassageRoom || (isHollowBloomRoom && sw.kind === "gate")) && hasPlatformAtlas
+          ? this.track(
+              scene.add
+                .image(sw.x, centerY, SHELTER_ASSET_KEYS.PLATFORM_TILES, "plat_pillar_wall")
+                .setOrigin(0.5, 0.5)
+                .setDisplaySize(sw.width + 14, sw.height + 8)
+                .setTint(isHollowBloomRoom ? 0x8b5cf6 : sw.kind === "gate" ? 0x62808c : 0x7ea5b0)
+                .setAlpha(0.96)
+                .setDepth(5.5)
+            )
+          : useAwakeningRootArt
+          ? this.track(
+              scene.add
+                .image(sw.x, centerY + 6, SHELTER_ASSET_KEYS.CLIMB_ROOTS, "climb_stone_roots")
+                .setOrigin(0.5, 0.5)
+                .setDisplaySize(sw.width + 48, sw.height + 36)
+                .setTint(0x98aa92)
+                .setAlpha(0.96)
+                .setDepth(5.15)
+            )
+          : (isAwakeningRoom || isShelterRoom || isHollowBloomRoom) && hasClimbAtlas
+          ? this.track(
+              scene.add
+                .image(sw.x, centerY, SHELTER_ASSET_KEYS.CLIMB_ROOTS, sw.kind === "gate" ? "climb_trunk_thick" : "climb_vine_twisted")
+                .setOrigin(0.5, 0.5)
+                .setDisplaySize(sw.width + 12, sw.height + 10)
+                .setTint(isHollowBloomRoom ? 0xb85ca8 : sw.kind === "gate" ? 0xc29b61 : 0x94836c)
+                .setAlpha(0.95)
+                .setDepth(5.5)
+            )
+          : null;
 
       this.shortcutWalls.push({
         id: sw.id,
@@ -292,6 +643,7 @@ export class CoopObjectsView {
         kind: sw.kind,
         wallRect,
         detailGfx,
+        artOverlay,
         body,
         isOpen: false,
       });
@@ -299,35 +651,67 @@ export class CoopObjectsView {
 
     // Checkpoints
     for (const cp of blueprint.checkpoints) {
-      this.track(
-        scene.add
-          .rectangle(cp.x, cp.y - 20, 14, 40, 0x182b34)
-          .setStrokeStyle(1.5, 0x3b6875, 0.9)
-          .setDepth(4)
-      );
+      const isEchoNest = blueprint.roomId === "room_01" || isShelterRoom;
+      if (!isShelterRoom && !isAwakeningRoom) {
+        this.track(
+          scene.add
+            .rectangle(
+              cp.x,
+              cp.y - (isArtisticRoom ? 15 : 20),
+              isArtisticRoom ? 12 : 14,
+              isArtisticRoom ? 30 : 40,
+              isEchoNest ? 0x153438 : isArtisticRoom ? 0x261d15 : 0x182b34
+            )
+            .setStrokeStyle(
+              1.2,
+              isEchoNest ? 0x5eead4 : isArtisticRoom ? 0x5c4734 : 0x3b6875,
+              isArtisticRoom ? 0.78 : 0.9
+            )
+            .setDepth(4)
+        );
+      }
+      const hideBeacon = isShelterRoom || isAwakeningRoom;
       const beacon = this.track(
         scene.add
-          .circle(cp.x, cp.y - 44, 7, 0x1e3a46, 0.85)
-          .setStrokeStyle(1.5, 0x5eead4, 0.5)
+          .circle(
+            cp.x,
+            cp.y - (hideBeacon ? 48 : isArtisticRoom ? 34 : 44),
+            hideBeacon ? 11 : isEchoNest ? 6.5 : isArtisticRoom ? 5.5 : 7,
+            isEchoNest ? 0x164e63 : isArtisticRoom ? 0x78350f : 0x1e3a46,
+            hideBeacon ? 0 : 0.9
+          )
+          .setStrokeStyle(
+            hideBeacon ? 0 : 1.5,
+            isEchoNest ? 0x99f6e4 : isArtisticRoom ? 0xf59e0b : 0x5eead4,
+            hideBeacon ? 0 : isArtisticRoom ? 0.7 : 0.5
+          )
           .setDepth(5)
       );
       this.checkpoints.push({ id: cp.id, beacon });
     }
 
-    // Sanctuary Echo Claw Training Target
-    if (blueprint.trainingTarget) {
-      const tt = blueprint.trainingTarget;
+    // Sanctuary Echo Claw Training Targets (supports one or two character-themed targets)
+    const targetDefs =
+      blueprint.trainingTargets ??
+      (blueprint.trainingTarget ? [blueprint.trainingTarget] : []);
+    for (const tt of targetDefs) {
+      const isFrostTarget = tt.characterId === "character_b";
+      const accentFill = isFrostTarget ? 0x22d3ee : 0xf59e0b;
+      const strokeTrim = isFrostTarget ? 0xcffafe : 0xfef3c7;
+
       const rig = this.track(scene.add.container(tt.x, tt.y).setDepth(6));
       const gfx = scene.add.graphics();
-      // Carved root post & crossbeam
+      // Carved stone base + wooden post & crossbeam
+      gfx.fillStyle(0x21292c, 1);
+      gfx.fillRoundedRect(-18, -8, 36, 8, 3);
       gfx.fillStyle(0x2a1c14, 1);
-      gfx.fillRoundedRect(-6, -68, 12, 68, 4);
+      gfx.fillRoundedRect(-6, -68, 12, 64, 4);
       gfx.fillStyle(0x3a261a, 1);
       gfx.fillRoundedRect(-22, -52, 44, 10, 4);
-      // Woven bark husk bolster
-      gfx.fillStyle(0x4b3523, 1);
+      // Woven bark husk bolster with character trim
+      gfx.fillStyle(isFrostTarget ? 0x2f3b40 : 0x4b3523, 1);
       gfx.fillRoundedRect(-17, -64, 34, 40, 8);
-      gfx.lineStyle(1.8, 0x926841, 0.85);
+      gfx.lineStyle(1.8, isFrostTarget ? 0x38bdf8 : 0x926841, 0.85);
       gfx.strokeRoundedRect(-17, -64, 34, 40, 8);
       // Rope binding bands
       gfx.lineStyle(2, 0x785a3c, 0.9);
@@ -335,15 +719,140 @@ export class CoopObjectsView {
       gfx.lineBetween(-16, -34, 16, -34);
 
       const rune = scene.add
-        .circle(0, -44, 8, 0xf59e0b, 0.72)
-        .setStrokeStyle(1.5, 0xfef3c7, 0.85);
+        .circle(0, -44, 8.5, accentFill, 0.78)
+        .setStrokeStyle(1.6, strokeTrim, 0.9);
       rig.add([gfx, rune]);
-      this.trainingRig = rig;
-      this.trainingRune = rune;
+      this.trainingRigs.set(tt.id, { rig, rune, defaultFill: accentFill });
     }
 
-    // Environmental Hazards (with high-readability top warning edge)
+    // Optional Echo Resonance Synchronized Co-op Structure (Hand-painted Amber & Cyan Crystals on Carved Stone Pedestals)
+    if (blueprint.echoResonancePuzzle) {
+      const rp = blueprint.echoResonancePuzzle;
+      const conduitGfx = this.track(scene.add.graphics().setDepth(4.2));
+      const hasDecorCrystal =
+        scene.textures.exists(SHELTER_ASSET_KEYS.DECORATIONS) &&
+        scene.textures.get(SHELTER_ASSET_KEYS.DECORATIONS).has("dec_amber_crystal");
+
+      // Carved stone pedestals (asset-driven stone plinths + subtle character aura trim)
+      const baseGfx = this.track(scene.add.graphics().setDepth(4.8));
+      for (const ped of [
+        { x: rp.amberCrystal.x, y: rp.amberCrystal.y, stroke: 0xfbbf24, fill: 0x3c2714 },
+        { x: rp.cyanCrystal.x, y: rp.cyanCrystal.y, stroke: 0x67e8f9, fill: 0x15343f },
+      ]) {
+        if (hasPlatformAtlas) {
+          this.track(
+            scene.add
+              .image(ped.x, ped.y + 4, SHELTER_ASSET_KEYS.PLATFORM_TILES, "plat_stone_steps")
+              .setOrigin(0.5, 1)
+              .setDisplaySize(64, 34)
+              .setDepth(4.7)
+          );
+        } else {
+          baseGfx.fillStyle(0x1b272c, 1);
+          baseGfx.fillRoundedRect(ped.x - 28, ped.y - 24, 56, 24, 5);
+        }
+        baseGfx.fillStyle(ped.fill, 0.92);
+        baseGfx.fillRoundedRect(ped.x - 22, ped.y - 32, 44, 9, 4);
+        baseGfx.lineStyle(1.8, ped.stroke, 0.88);
+        baseGfx.strokeRoundedRect(ped.x - 22, ped.y - 32, 44, 9, 4);
+      }
+
+      // Central Sanctuary Resonance Crest & Ring Frame
+      baseGfx.lineStyle(2.5, 0x475569, 0.78);
+      baseGfx.strokeCircle(rp.centerX, rp.centerY, 30);
+      baseGfx.lineStyle(1.6, 0xe2e8f0, 0.62);
+      baseGfx.lineBetween(rp.centerX, rp.centerY - 18, rp.centerX, rp.centerY + 18);
+      baseGfx.lineBetween(rp.centerX - 11, rp.centerY - 4, rp.centerX, rp.centerY - 14);
+      baseGfx.lineBetween(rp.centerX + 11, rp.centerY - 4, rp.centerX, rp.centerY - 14);
+
+      const amberHalo = this.track(
+        scene.add
+          .circle(rp.amberCrystal.x, rp.amberCrystal.y - 54, 36, 0xfbbf24, 0.18)
+          .setBlendMode(Phaser.BlendModes.ADD)
+          .setDepth(5)
+      );
+      const amberCrystal = hasDecorCrystal
+        ? this.track(
+            scene.add
+              .image(rp.amberCrystal.x, rp.amberCrystal.y - 26, SHELTER_ASSET_KEYS.DECORATIONS, "dec_amber_crystal")
+              .setOrigin(0.5, 1)
+              .setDisplaySize(54, 58)
+              .setTint(0xffdfa3)
+              .setDepth(5.6)
+          )
+        : this.track(
+            scene.add
+              .polygon(
+                rp.amberCrystal.x,
+                rp.amberCrystal.y - 54,
+                [0, -24, 16, 0, 0, 22, -16, 0],
+                0x78350f,
+                0.95
+              )
+              .setStrokeStyle(2.2, 0xfbbf24, 0.95)
+              .setDepth(5.6)
+          );
+
+      const cyanHalo = this.track(
+        scene.add
+          .circle(rp.cyanCrystal.x, rp.cyanCrystal.y - 54, 36, 0x67e8f9, 0.18)
+          .setBlendMode(Phaser.BlendModes.ADD)
+          .setDepth(5)
+      );
+      const cyanCrystal = hasDecorCrystal
+        ? this.track(
+            scene.add
+              .image(rp.cyanCrystal.x, rp.cyanCrystal.y - 26, SHELTER_ASSET_KEYS.DECORATIONS, "dec_amber_crystal")
+              .setOrigin(0.5, 1)
+              .setDisplaySize(54, 58)
+              .setFlipX(true)
+              .setTint(0x67e8f9)
+              .setDepth(5.6)
+          )
+        : this.track(
+            scene.add
+              .polygon(
+                rp.cyanCrystal.x,
+                rp.cyanCrystal.y - 54,
+                [0, -24, 16, 0, 0, 22, -16, 0],
+                0x164e63,
+                0.95
+              )
+              .setStrokeStyle(2.2, 0x67e8f9, 0.95)
+              .setDepth(5.6)
+          );
+
+      const centerHalo = this.track(
+        scene.add
+          .circle(rp.centerX, rp.centerY, 36, 0xfef3c7, 0.08)
+          .setBlendMode(Phaser.BlendModes.ADD)
+          .setDepth(4.5)
+      );
+
+      this.resonanceView = {
+        amberHalo,
+        amberCrystal,
+        cyanHalo,
+        cyanCrystal,
+        centerHalo,
+        conduitGfx,
+        amberX: rp.amberCrystal.x,
+        amberY: rp.amberCrystal.y - 54,
+        cyanX: rp.cyanCrystal.x,
+        cyanY: rp.cyanCrystal.y - 54,
+        centerX: rp.centerX,
+        centerY: rp.centerY,
+        gateX: blueprint.shortcutWalls?.find((sw) => sw.kind === "gate")?.x ?? 2766,
+        lastFeedbackSeq: 0,
+        lastSolved: false,
+      };
+    }
+
+    // Environmental Hazards (with high-readability top warning edge; spikes on artistic Passage/Hollow Bloom rooms drawn by ArtLayer/TrapsView)
     for (const h of blueprint.hazards) {
+      if ((isPassageRoom || isHollowBloomRoom) && (h.kind === "spikes" || h.kind === "thorns")) {
+        continue;
+      }
       const fillColor = h.kind === "acid_pool" ? 0x0f766e : 0x7f1d1d;
       const strokeColor = h.kind === "acid_pool" ? 0x5eead4 : 0xf87171;
       this.track(
@@ -380,29 +889,85 @@ export class CoopObjectsView {
             sec.y + sec.height / 2,
             sec.width,
             sec.height,
-            0x0b1920,
-            0.78
+            isHollowBloomRoom ? 0x110920 : isArtisticRoom ? 0x0b1613 : 0x0b1920,
+            isHollowBloomRoom ? 0.04 : isArtisticRoom ? 0.32 : 0.78
           )
-          .setStrokeStyle(1, 0x2a4e5a, 0.35)
+          .setStrokeStyle(
+            isArtisticRoom ? 0 : 1,
+            0x2a4e5a,
+            isArtisticRoom ? 0 : 0.35
+          )
           .setDepth(13)
       );
       this.secrets.push({ id: sec.id, veil, revealed: false });
     }
 
+    // Echo Shard Collectibles (reusable across any room)
+    for (const shard of blueprint.echoShards ?? []) {
+      const container = this.track(scene.add.container(shard.x, shard.y).setDepth(6.6));
+      const outerHalo = scene.add
+        .circle(0, 0, 26, 0xfbbf24, 0.22)
+        .setBlendMode(Phaser.BlendModes.ADD);
+      const innerHalo = scene.add
+        .circle(0, 0, 14, 0xfef3c7, 0.32)
+        .setBlendMode(Phaser.BlendModes.ADD);
+
+      let core: Phaser.GameObjects.GameObject;
+      if (
+        scene.textures.exists(SHELTER_ASSET_KEYS.DECORATIONS) &&
+        scene.textures.get(SHELTER_ASSET_KEYS.DECORATIONS).has("dec_amber_crystal")
+      ) {
+        core = scene.add
+          .image(0, 0, SHELTER_ASSET_KEYS.DECORATIONS, "dec_amber_crystal")
+          .setDisplaySize(34, 36)
+          .setTint(0xffe9a3);
+      } else {
+        core = scene.add
+          .polygon(0, 0, [0, -14, 10, -2, 6, 12, -6, 12, -10, -2], 0xf59e0b, 0.96)
+          .setStrokeStyle(1.8, 0xfef3c7, 0.95);
+      }
+
+      const glint = scene.add
+        .circle(-3, -6, 2.6, 0xffffff, 0.9)
+        .setBlendMode(Phaser.BlendModes.ADD);
+
+      container.add([outerHalo, innerHalo, core, glint]);
+      const bobTween = scene.tweens.add({
+        targets: container,
+        y: shard.y - 6,
+        duration: 1450,
+        yoyo: true,
+        repeat: -1,
+        ease: "Sine.easeInOut",
+      });
+      this.shards.push({
+        id: shard.id,
+        x: shard.x,
+        y: shard.y,
+        container,
+        bobTween,
+        collected: false,
+      });
+    }
+
     // Multi-directional Room Transitions (East, West, Shaft Up, Drop Down, Secret)
     for (const t of blueprint.transitions) {
       const dir = t.direction;
+      const isInteractDoor = t.triggerMode === "interact";
       const isBack = dir === "west" || t.id === "back_portal";
-      const isVertical = dir === "shaft_up" || dir === "drop_down" || dir === "north" || dir === "south";
+      const isVertical =
+        !isInteractDoor &&
+        (dir === "shaft_up" || dir === "drop_down" || dir === "north" || dir === "south");
       const isSecret = dir === "secret" || t.id.includes("secret");
-      const isShelter = Boolean(blueprint.isShelter);
-      const borderColor = isSecret
-        ? 0x38bdf8
-        : isVertical
-          ? isShelter ? 0x5eead4 : 0x67e8f9
-          : isBack
-            ? 0x64748b
-            : isShelter ? 0xd97706 : 0x2dd4bf;
+      const borderColor = isInteractDoor
+        ? 0xfbbf24
+        : isSecret
+          ? 0x38bdf8
+          : isVertical
+            ? isArtisticRoom ? 0x5eead4 : 0x67e8f9
+            : isBack
+              ? 0x64748b
+              : isArtisticRoom ? 0xd97706 : 0x2dd4bf;
 
       const arch = this.track(
         scene.add
@@ -411,17 +976,17 @@ export class CoopObjectsView {
             t.y + t.height / 2,
             t.width,
             t.height,
-            isShelter ? 0x0b1518 : 0x0b262e,
-            isShelter ? 0.04 : 0.42
+            isInteractDoor ? 0x291a0d : 0x0b262e,
+            isArtisticRoom ? 0 : isInteractDoor ? 0.56 : 0.42
           )
-          .setStrokeStyle(isShelter ? 1 : 2, borderColor, isShelter ? 0.1 : 0.58)
+          .setStrokeStyle(isArtisticRoom ? 0 : 2, borderColor, isArtisticRoom ? 0 : 0.58)
           .setDepth(4)
       );
 
-      // Subtle directional chevron indicator
+      // Subtle directional chevron indicator (suppressed for doorway-interact transitions)
       if (isVertical) {
         const dirGfx = this.track(scene.add.graphics().setDepth(5));
-        dirGfx.lineStyle(2.5, borderColor, 0.78);
+        dirGfx.lineStyle(2, borderColor, isArtisticRoom ? 0.42 : 0.78);
         const cy = t.y + t.height * 0.5;
         const pointUp = dir === "shaft_up" || dir === "north";
         const dy = pointUp ? -10 : 10;
@@ -432,7 +997,7 @@ export class CoopObjectsView {
         dirGfx.strokePath();
       } else if (dir === "east" || dir === "west") {
         const dirGfx = this.track(scene.add.graphics().setDepth(5));
-        dirGfx.lineStyle(2, borderColor, 0.58);
+        dirGfx.lineStyle(2, borderColor, isArtisticRoom ? 0.38 : 0.58);
         const cy = t.y + t.height * 0.5;
         const dx = dir === "east" ? 8 : -8;
         dirGfx.beginPath();
@@ -444,14 +1009,34 @@ export class CoopObjectsView {
 
       const lanternLeft = this.track(
         scene.add
-          .circle(t.x - t.width / 2 - 8, t.y + 22, 5.5, 0x1e3a46, 0.8)
-          .setStrokeStyle(1.5, borderColor, 0.55)
+          .circle(
+            t.x - t.width / 2 - 8,
+            t.y + 22,
+            isArtisticRoom ? 4 : 5.5,
+            isArtisticRoom ? 0x452b16 : 0x1e3a46,
+            isArtisticRoom && isVertical ? 0 : 0.8
+          )
+          .setStrokeStyle(
+            isArtisticRoom && isVertical ? 0 : 1.5,
+            borderColor,
+            isArtisticRoom ? 0.35 : 0.55
+          )
           .setDepth(5)
       );
       const lanternRight = this.track(
         scene.add
-          .circle(t.x + t.width / 2 + 8, t.y + 22, 5.5, 0x1e3a46, 0.8)
-          .setStrokeStyle(1.5, borderColor, 0.55)
+          .circle(
+            t.x + t.width / 2 + 8,
+            t.y + 22,
+            isArtisticRoom ? 4 : 5.5,
+            isArtisticRoom ? 0x452b16 : 0x1e3a46,
+            isArtisticRoom && isVertical ? 0 : 0.8
+          )
+          .setStrokeStyle(
+            isArtisticRoom && isVertical ? 0 : 1.5,
+            borderColor,
+            isArtisticRoom ? 0.35 : 0.55
+          )
           .setDepth(5)
       );
 
@@ -460,6 +1045,7 @@ export class CoopObjectsView {
         x: t.x,
         requiresDoor: t.requiresDoor,
         requiredFlag: t.requiredFlag,
+        triggerMode: t.triggerMode,
         direction: t.direction,
         arch,
         lanternLeft,
@@ -481,21 +1067,55 @@ export class CoopObjectsView {
     const activeA = snapshot.plates.plateA || snapshot.doorOpen;
     const activeB = snapshot.plates.plateB || snapshot.doorOpen;
 
+    const isShelterRoom = Boolean(this.blueprint.isShelter);
+    const isAwakeningRoom = Boolean(
+      !isShelterRoom &&
+        (this.blueprint.theme.useAwakeningArt || this.blueprint.theme.artStyle === "awakening")
+    );
+    const isArtisticRoom = Boolean(
+      isShelterRoom ||
+        isAwakeningRoom ||
+        this.blueprint.theme.artStyle === "shop" ||
+        this.blueprint.theme.artStyle === "passage" ||
+        this.blueprint.theme.artStyle === "hollow_bloom"
+    );
+
+    const hasAwakeningTempleAtlas =
+      isAwakeningRoom &&
+      this.scene.textures.exists(AWAKENING_ASSET_KEYS.TEMPLE_PACK) &&
+      this.scene.textures.get(AWAKENING_ASSET_KEYS.TEMPLE_PACK).has("awk_golden_doorway");
+
     if (pA && this.plateABox && this.plateAGlow) {
       if (activeA !== this.prevPlateA) {
         this.prevPlateA = activeA;
         GameSoundEffects.playPlateToggle(activeA, pA.x, refX);
       }
-      this.plateABox.setFillStyle(activeA ? 0x5eead4 : 0x162a33);
-      this.plateAGlow.setAlpha(activeA ? 0.45 : 0.14);
+      this.plateABox.setFillStyle(
+        activeA
+          ? isArtisticRoom ? 0xd97706 : 0x5eead4
+          : isArtisticRoom ? 0x27231d : 0x162a33,
+        hasAwakeningTempleAtlas ? (activeA ? 0.65 : 0.08) : 1
+      );
+      this.plateABox.y = pA.y + pA.height / 2 + (activeA ? 2 : 0);
+      this.plateAGlow.setAlpha(activeA ? (isArtisticRoom ? 0.42 : 0.45) : isArtisticRoom ? 0.1 : 0.14);
+      if (this.plateARune) {
+        this.plateARune.setFillStyle(
+          activeA ? 0xfef08a : 0xfbbf24,
+          hasAwakeningTempleAtlas ? (activeA ? 0.78 : 0.18) : 1
+        );
+        this.plateARune.y =
+          (hasAwakeningTempleAtlas ? pA.y + pA.height - 20 : pA.y + pA.height * 0.45) + (activeA ? 2 : 0);
+      }
       if (this.conduitA && this.blueprint.door) {
         this.drawConduit(
           this.conduitA,
           pA.x,
           pA.y + pA.height,
-          this.blueprint.door.x - 10,
-          this.blueprint.door.y + 88,
-          activeA
+          this.blueprint.door.x - (isAwakeningRoom ? 16 : 10),
+          this.blueprint.door.y + (isAwakeningRoom ? 128 : 88),
+          activeA,
+          isAwakeningRoom ? 0xfbbf24 : 0x5eead4,
+          isAwakeningRoom ? 778 : undefined
         );
       }
     }
@@ -505,27 +1125,60 @@ export class CoopObjectsView {
         this.prevPlateB = activeB;
         GameSoundEffects.playPlateToggle(activeB, pB.x, refX);
       }
-      this.plateBBox.setFillStyle(activeB ? 0x5eead4 : 0x162a33);
-      this.plateBGlow.setAlpha(activeB ? 0.45 : 0.14);
+      this.plateBBox.setFillStyle(
+        activeB
+          ? isAwakeningRoom ? 0x0d9488 : isArtisticRoom ? 0xd97706 : 0x5eead4
+          : isAwakeningRoom ? 0x182b29 : isArtisticRoom ? 0x27231d : 0x162a33,
+        hasAwakeningTempleAtlas ? (activeB ? 0.65 : 0.08) : 1
+      );
+      this.plateBBox.y = pB.y + pB.height / 2 + (activeB ? 2 : 0);
+      this.plateBGlow.setAlpha(activeB ? (isArtisticRoom ? 0.42 : 0.45) : isArtisticRoom ? 0.1 : 0.14);
+      if (this.plateBRune) {
+        this.plateBRune.setFillStyle(
+          activeB ? 0x99f6e4 : 0x38bdf8,
+          hasAwakeningTempleAtlas ? (activeB ? 0.78 : 0.18) : 1
+        );
+        this.plateBRune.y =
+          (hasAwakeningTempleAtlas ? pB.y + pB.height - 20 : pB.y + pB.height * 0.45) + (activeB ? 2 : 0);
+      }
       if (this.conduitB && this.blueprint.door) {
         this.drawConduit(
           this.conduitB,
           pB.x,
           pB.y + pB.height,
-          this.blueprint.door.x - 10,
-          this.blueprint.door.y + 132,
-          activeB
+          this.blueprint.door.x + (isAwakeningRoom ? 16 : -10),
+          this.blueprint.door.y + (isAwakeningRoom ? 128 : 132),
+          activeB,
+          isAwakeningRoom ? 0x38bdf8 : 0x5eead4,
+          isAwakeningRoom ? 790 : undefined
         );
       }
     }
 
     if (this.doorSealLeft && this.doorSealRight) {
-      this.doorSealLeft.setFillStyle(activeA ? 0x67e8f9 : 0x1e3a46, 1);
-      this.doorSealRight.setFillStyle(activeB ? 0x5eead4 : 0x1e3a46, 1);
+      this.doorSealLeft.setFillStyle(
+        activeA
+          ? isArtisticRoom ? 0xfbbf24 : 0x67e8f9
+          : isArtisticRoom ? 0x473827 : 0x1e3a46,
+        1
+      );
+      this.doorSealRight.setFillStyle(
+        activeB
+          ? isAwakeningRoom ? 0x5eead4 : isArtisticRoom ? 0xfde68a : 0x5eead4
+          : isAwakeningRoom ? 0x16383b : isArtisticRoom ? 0x473827 : 0x1e3a46,
+        1
+      );
     }
 
     if (this.crystalShape && this.crystalHalo) {
-      if (snapshot.crystalActive) {
+      const hasAltarSprite =
+        isAwakeningRoom &&
+        this.scene.textures.exists(AWAKENING_ASSET_KEYS.NATURE_RUINS) &&
+        this.scene.textures.get(AWAKENING_ASSET_KEYS.NATURE_RUINS).has("awk_crystal_altar");
+      if (isShelterRoom || hasAltarSprite) {
+        this.crystalShape.setVisible(false);
+        this.crystalHalo.setAlpha(snapshot.crystalActive ? 0.22 : 0.06);
+      } else if (snapshot.crystalActive) {
         this.crystalShape.setFillStyle(0x164e63, 0.95);
         this.crystalShape.setStrokeStyle(2, 0x67e8f9, 0.95);
         this.crystalHalo.setAlpha(0.2);
@@ -542,6 +1195,7 @@ export class CoopObjectsView {
       this.doorRect.setStrokeStyle(2.5, 0x67e8f9, 1);
       GameSoundEffects.playDoorOpen(this.blueprint.door.x, refX);
       const targets: Phaser.GameObjects.GameObject[] = [this.doorRect];
+      if (this.doorArtOverlay) targets.push(this.doorArtOverlay);
       if (this.doorSealLeft) targets.push(this.doorSealLeft);
       if (this.doorSealRight) targets.push(this.doorSealRight);
       this.scene.tweens.add({
@@ -558,7 +1212,7 @@ export class CoopObjectsView {
       const isActivated = hasWorldFlag(snapshot, lv.flagId);
       if (isActivated && !lv.activated) {
         lv.activated = true;
-        lv.orb.setFillStyle(0x5eead4, 1);
+        lv.orb.setFillStyle(isArtisticRoom ? 0xfde68a : 0x5eead4, 1);
         GameSoundEffects.playPlateToggle(true, lv.x, refX);
         this.scene.tweens.add({
           targets: lv.handle,
@@ -574,11 +1228,26 @@ export class CoopObjectsView {
       const shouldBeOpen = hasWorldFlag(snapshot, sw.flagId);
       if (shouldBeOpen && !sw.isOpen) {
         sw.isOpen = true;
-        sw.body.enable = false;
-        GameSoundEffects.playDoorOpen(sw.x, refX);
-        if (sw.kind === "gate") {
+        if (sw.kind === "echo_bridge") {
+          sw.body.enable = true;
+          GameSoundEffects.playDoorOpen(sw.x, refX);
+          sw.wallRect.setFillStyle(0x9333ea, 0.88);
+          sw.wallRect.setStrokeStyle(2, 0xf5d0fe, 0.95);
           this.scene.tweens.add({
             targets: [sw.wallRect, sw.detailGfx],
+            alpha: 0.96,
+            duration: 420,
+            ease: "Cubic.easeOut",
+          });
+          continue;
+        }
+        sw.body.enable = false;
+        GameSoundEffects.playDoorOpen(sw.x, refX);
+        const swTargets: Phaser.GameObjects.GameObject[] = [sw.wallRect, sw.detailGfx];
+        if (sw.artOverlay) swTargets.push(sw.artOverlay);
+        if (sw.kind === "gate") {
+          this.scene.tweens.add({
+            targets: swTargets,
             y: "-=150",
             alpha: 0.18,
             duration: 460,
@@ -586,27 +1255,141 @@ export class CoopObjectsView {
           });
         } else {
           this.scene.tweens.add({
-            targets: [sw.wallRect, sw.detailGfx],
+            targets: swTargets,
             alpha: 0.12,
             scaleY: 0.25,
             duration: 380,
             ease: "Quad.easeOut",
           });
         }
+      } else if (!shouldBeOpen && sw.isOpen && sw.kind === "echo_bridge") {
+        sw.isOpen = false;
+        sw.body.enable = false;
+        sw.wallRect.setFillStyle(0xc084fc, 0.16);
+        sw.wallRect.setStrokeStyle(1.5, 0xf0abfc, 0.52);
       }
     }
 
     for (const cp of this.checkpoints) {
+      if (isShelterRoom || isAwakeningRoom) {
+        cp.beacon.setAlpha(0);
+        continue;
+      }
       const lit = snapshot.activeCheckpointId === cp.id;
-      cp.beacon.setFillStyle(lit ? 0x5eead4 : 0x1e3a46, 1);
+      const isEchoNest = this.blueprint.roomId === "room_01";
+      cp.beacon.setFillStyle(
+        lit
+          ? isEchoNest ? 0x99f6e4 : isArtisticRoom ? 0xfde68a : 0x5eead4
+          : isEchoNest ? 0x164e63 : isArtisticRoom ? 0x78350f : 0x1e3a46,
+        1
+      );
     }
 
-    if (
-      snapshot.trainingTarget &&
-      snapshot.trainingTarget.lastHitTime > this.lastTrainingHitTimestamp
-    ) {
-      this.lastTrainingHitTimestamp = snapshot.trainingTarget.lastHitTime;
-      this.triggerTrainingHit();
+    const targetsList =
+      snapshot.trainingTargets ??
+      (snapshot.trainingTarget ? [snapshot.trainingTarget] : []);
+    for (const tt of targetsList) {
+      const prevTs = this.lastTrainingHitsById.get(tt.id) ?? 0;
+      if (tt.lastHitTime > prevTs) {
+        this.lastTrainingHitsById.set(tt.id, tt.lastHitTime);
+        const accent =
+          "characterId" in tt && tt.characterId === "character_b" ? 0x67e8f9 : 0xfbbf24;
+        this.triggerTrainingHit(accent, tt.id);
+      }
+    }
+
+    if (this.resonanceView && snapshot.echoResonance) {
+      const er = snapshot.echoResonance;
+      const rv = this.resonanceView;
+      const amberArmed = er.solved || er.amberArmedMs > 0;
+      const cyanArmed = er.solved || er.cyanArmedMs > 0;
+
+      if (rv.amberCrystal instanceof Phaser.GameObjects.Polygon) {
+        rv.amberCrystal.setFillStyle(amberArmed ? 0xf59e0b : 0x78350f, 0.96);
+      } else {
+        rv.amberCrystal.setTint(amberArmed ? 0xffffff : 0xd9a76a);
+      }
+      rv.amberHalo.setAlpha(er.solved ? 0.38 : amberArmed ? 0.42 : 0.14);
+      rv.amberHalo.setScale(amberArmed ? 1.28 : 1);
+
+      if (rv.cyanCrystal instanceof Phaser.GameObjects.Polygon) {
+        rv.cyanCrystal.setFillStyle(cyanArmed ? 0x06b6d4 : 0x164e63, 0.96);
+      } else {
+        rv.cyanCrystal.setTint(cyanArmed ? 0xa5f3fc : 0x3b8ea5);
+      }
+      rv.cyanHalo.setAlpha(er.solved ? 0.38 : cyanArmed ? 0.42 : 0.14);
+      rv.cyanHalo.setScale(cyanArmed ? 1.28 : 1);
+
+      rv.centerHalo.setAlpha(er.solved ? 0.44 : amberArmed || cyanArmed ? 0.22 : 0.08);
+      rv.centerHalo.setScale(er.solved ? 1.45 : amberArmed || cyanArmed ? 1.18 : 1);
+
+      rv.conduitGfx.clear();
+      // Amber arc -> Center Emblem
+      rv.conduitGfx.lineStyle(amberArmed ? 4 : 1.8, 0xfbbf24, amberArmed ? 0.9 : 0.32);
+      rv.conduitGfx.beginPath();
+      rv.conduitGfx.moveTo(rv.amberX, rv.amberY);
+      rv.conduitGfx.lineTo(rv.centerX - 30, rv.centerY);
+      rv.conduitGfx.strokePath();
+
+      // Cyan arc -> Center Emblem
+      rv.conduitGfx.lineStyle(cyanArmed ? 4 : 1.8, 0x67e8f9, cyanArmed ? 0.9 : 0.32);
+      rv.conduitGfx.beginPath();
+      rv.conduitGfx.moveTo(rv.cyanX, rv.cyanY);
+      rv.conduitGfx.lineTo(rv.centerX + 30, rv.centerY);
+      rv.conduitGfx.strokePath();
+
+      // Remaining synchronization countdown ring when one crystal is armed
+      if (!er.solved && (er.amberArmedMs > 0 || er.cyanArmedMs > 0)) {
+        const msLeft = er.amberArmedMs > 0 ? er.amberArmedMs : er.cyanArmedMs;
+        const frac = Math.max(0.05, Math.min(1, msLeft / Math.max(1, er.syncWindowMs)));
+        const ringColor = er.amberArmedMs > 0 ? 0xfbbf24 : 0x67e8f9;
+        rv.conduitGfx.lineStyle(4, ringColor, 0.92);
+        rv.conduitGfx.beginPath();
+        rv.conduitGfx.arc(
+          rv.centerX,
+          rv.centerY,
+          36,
+          -Math.PI / 2,
+          -Math.PI / 2 + Math.PI * 2 * frac,
+          false
+        );
+        rv.conduitGfx.strokePath();
+      } else if (er.solved) {
+        rv.conduitGfx.lineStyle(3.5, 0xfef08a, 0.85);
+        rv.conduitGfx.strokeCircle(rv.centerX, rv.centerY, 36);
+        rv.conduitGfx.lineStyle(3, 0x67e8f9, 0.72);
+        rv.conduitGfx.lineBetween(rv.centerX + 36, rv.centerY, rv.gateX, rv.centerY);
+      }
+
+      if (er.feedbackSeq > rv.lastFeedbackSeq) {
+        rv.lastFeedbackSeq = er.feedbackSeq;
+        if (this.hasAppliedInitialSnapshot && er.lastFeedback) {
+          const soundX =
+            er.lastFeedback === "amber_armed"
+              ? rv.amberX
+              : er.lastFeedback === "cyan_armed"
+                ? rv.cyanX
+                : rv.centerX;
+          GameSoundEffects.playEchoResonanceEvent(er.lastFeedback, soundX, refX);
+          if (er.lastFeedback === "solved") {
+            this.playResonanceSolvedWave(rv.centerX, rv.centerY);
+          } else if (er.lastFeedback === "missed") {
+            const fadeRing = this.scene.add
+              .circle(rv.centerX, rv.centerY, 36, 0x94a3b8, 0.16)
+              .setStrokeStyle(2, 0x94a3b8, 0.65)
+              .setDepth(10);
+            this.scene.tweens.add({
+              targets: fadeRing,
+              scale: 0.45,
+              alpha: 0,
+              duration: 340,
+              ease: "Quad.easeIn",
+              onComplete: () => fadeRing.destroy(),
+            });
+          }
+        }
+      }
+      rv.lastSolved = er.solved;
     }
 
     for (const sec of this.secrets) {
@@ -622,6 +1405,60 @@ export class CoopObjectsView {
       }
     }
 
+    const collectedShardIds = snapshot.worldState?.collectedShards ?? [];
+    for (const sh of this.shards) {
+      if (!sh.collected && collectedShardIds.includes(sh.id)) {
+        sh.collected = true;
+        sh.bobTween.stop();
+        if (!this.hasAppliedInitialSnapshot) {
+          sh.container.setVisible(false);
+          sh.container.setAlpha(0);
+          continue;
+        }
+        GameSoundEffects.playEchoShardCollected(sh.x, refX);
+
+        const burst = this.scene.add
+          .circle(sh.x, sh.y, 10, 0xfde68a, 0.45)
+          .setStrokeStyle(2.2, 0xfbbf24, 0.95)
+          .setDepth(10);
+        this.scene.tweens.add({
+          targets: burst,
+          scale: 3.1,
+          alpha: 0,
+          duration: 420,
+          ease: "Quad.easeOut",
+          onComplete: () => burst.destroy(),
+        });
+
+        for (let i = 0; i < 6; i += 1) {
+          const ang = (Math.PI * 2 * i) / 6;
+          const mote = this.scene.add
+            .circle(sh.x, sh.y, 3, i % 2 === 0 ? 0xfef3c7 : 0x5eead4, 0.9)
+            .setDepth(10);
+          this.scene.tweens.add({
+            targets: mote,
+            x: sh.x + Math.cos(ang) * 32,
+            y: sh.y + Math.sin(ang) * 28 - 10,
+            alpha: 0,
+            scale: 0.25,
+            duration: 420,
+            ease: "Cubic.easeOut",
+            onComplete: () => mote.destroy(),
+          });
+        }
+
+        this.scene.tweens.add({
+          targets: sh.container,
+          scale: 1.35,
+          alpha: 0,
+          duration: 240,
+          ease: "Quad.easeOut",
+          onComplete: () => sh.container.setVisible(false),
+        });
+      }
+    }
+    this.hasAppliedInitialSnapshot = true;
+
     const atGateCount = snapshot.players.filter(
       (p) => p.connected && p.atExitGate
     ).length;
@@ -630,27 +1467,51 @@ export class CoopObjectsView {
       const unlocked =
         (!tr.requiresDoor || snapshot.doorOpen) &&
         (!tr.requiredFlag || hasWorldFlag(snapshot, tr.requiredFlag));
-      const isShelter = Boolean(this.blueprint.isShelter);
-      const strokeColor =
-        tr.direction === "secret"
+      const isInteractDoor = tr.triggerMode === "interact";
+      const isVertical =
+        !isInteractDoor &&
+        (tr.direction === "shaft_up" ||
+          tr.direction === "drop_down" ||
+          tr.direction === "north" ||
+          tr.direction === "south");
+      const strokeColor = isInteractDoor
+        ? 0xfbbf24
+        : tr.direction === "secret"
           ? 0x38bdf8
-          : tr.direction === "shaft_up" || tr.direction === "drop_down"
+          : isVertical
             ? 0x5eead4
-            : isShelter ? 0xf59e0b : 0x5eead4;
+            : isArtisticRoom ? 0xf59e0b : 0x5eead4;
 
-      if (tr.id === "exit_portal") {
-        tr.lanternLeft.setFillStyle(atGateCount >= 1 ? (isShelter ? 0xfbbf24 : 0x67e8f9) : 0x1e3a46, 1);
-        tr.lanternRight.setFillStyle(atGateCount >= 2 ? (isShelter ? 0xfde68a : 0x5eead4) : 0x1e3a46, 1);
+      if (isArtisticRoom && isVertical) {
+        tr.lanternLeft.setAlpha(0);
+        tr.lanternRight.setAlpha(0);
+      } else if (isInteractDoor) {
+        tr.lanternLeft.setFillStyle(0xfbbf24, 0.92);
+        tr.lanternRight.setFillStyle(0xfbbf24, 0.92);
+      } else if (tr.id === "exit_portal") {
+        tr.lanternLeft.setFillStyle(
+          atGateCount >= 1 ? (isArtisticRoom ? 0xfbbf24 : 0x67e8f9) : isArtisticRoom ? 0x452b16 : 0x1e3a46,
+          1
+        );
+        tr.lanternRight.setFillStyle(
+          atGateCount >= 2 ? (isArtisticRoom ? 0xfde68a : 0x5eead4) : isArtisticRoom ? 0x452b16 : 0x1e3a46,
+          1
+        );
       } else {
-        tr.lanternLeft.setFillStyle(unlocked ? strokeColor : 0x1e3a46, 0.85);
-        tr.lanternRight.setFillStyle(atGateCount >= 1 && unlocked ? strokeColor : 0x1e3a46, 0.85);
+        tr.lanternLeft.setFillStyle(unlocked ? strokeColor : isArtisticRoom ? 0x452b16 : 0x1e3a46, 0.85);
+        tr.lanternRight.setFillStyle(
+          atGateCount >= 1 && unlocked ? strokeColor : isArtisticRoom ? 0x452b16 : 0x1e3a46,
+          0.85
+        );
       }
 
-      tr.arch.setStrokeStyle(
-        isShelter ? 1.2 : unlocked ? 2.5 : 1.5,
-        unlocked ? strokeColor : 0x334155,
-        isShelter ? (unlocked ? 0.34 : 0.18) : unlocked ? 0.88 : 0.45
-      );
+      if (!isArtisticRoom) {
+        tr.arch.setStrokeStyle(
+          unlocked ? 2.5 : 1.5,
+          unlocked ? strokeColor : 0x334155,
+          unlocked ? 0.88 : 0.45
+        );
+      }
     }
   }
 
@@ -678,30 +1539,64 @@ export class CoopObjectsView {
     });
   }
 
-  triggerTrainingHit(accentColor = 0x67e8f9): void {
-    if (!this.trainingRig || !this.trainingRune) {
+  playResonanceSolvedWave(centerX: number, centerY: number): void {
+    const amberWave = this.scene.add
+      .circle(centerX, centerY, 18, 0xfbbf24, 0.24)
+      .setStrokeStyle(3.5, 0xfef3c7, 0.95)
+      .setDepth(11);
+    const cyanWave = this.scene.add
+      .circle(centerX, centerY, 14, 0x22d3ee, 0.22)
+      .setStrokeStyle(3, 0xa5f3fc, 0.95)
+      .setDepth(11);
+
+    this.scene.tweens.add({
+      targets: amberWave,
+      scale: 8.5,
+      alpha: 0,
+      duration: 680,
+      ease: "Cubic.easeOut",
+      onComplete: () => amberWave.destroy(),
+    });
+    this.scene.tweens.add({
+      targets: cyanWave,
+      scale: 6.8,
+      alpha: 0,
+      duration: 560,
+      delay: 75,
+      ease: "Cubic.easeOut",
+      onComplete: () => cyanWave.destroy(),
+    });
+  }
+
+  triggerTrainingHit(accentColor = 0x67e8f9, targetId?: string): void {
+    const entry = targetId
+      ? this.trainingRigs.get(targetId)
+      : this.trainingRigs.values().next().value;
+    if (!entry) {
       return;
     }
-    this.trainingRune.setFillStyle(accentColor, 1);
-    this.scene.tweens.killTweensOf(this.trainingRig);
-    this.trainingRig.setAngle(0);
+    const { rig, rune, defaultFill } = entry;
+    rune.setFillStyle(accentColor, 1);
+    this.scene.tweens.killTweensOf(rig);
+    rig.setAngle(0);
     this.scene.tweens.add({
-      targets: this.trainingRig,
+      targets: rig,
       angle: 11,
       duration: 75,
       yoyo: true,
       repeat: 1,
       ease: "Sine.easeOut",
       onComplete: () => {
-        this.trainingRig?.setAngle(0);
-        this.trainingRune?.setFillStyle(0xf59e0b, 0.72);
+        rig.setAngle(0);
+        rune.setFillStyle(defaultFill, 0.78);
       },
     });
   }
 
   destroy(): void {
-    this.trainingRig = null;
-    this.trainingRune = null;
+    this.trainingRigs.clear();
+    this.lastTrainingHitsById.clear();
+    this.resonanceView = null;
     for (const obj of this.ownedObjects) {
       obj.destroy();
     }
@@ -711,6 +1606,10 @@ export class CoopObjectsView {
     this.transitions.length = 0;
     this.checkpoints.length = 0;
     this.secrets.length = 0;
+    for (const sh of this.shards) {
+      sh.bobTween.stop();
+    }
+    this.shards.length = 0;
   }
 
   private track<T extends Phaser.GameObjects.GameObject>(obj: T): T {
@@ -724,14 +1623,51 @@ export class CoopObjectsView {
     startY: number,
     endX: number,
     endY: number,
-    lit: boolean
+    lit: boolean,
+    litColor = 0x5eead4,
+    floorChannelY?: number
   ): void {
     gfx.clear();
-    gfx.lineStyle(lit ? 3 : 1.5, lit ? 0x5eead4 : 0x264852, lit ? 0.85 : 0.45);
-    gfx.beginPath();
-    gfx.moveTo(startX, startY);
-    gfx.lineTo(startX, endY);
-    gfx.lineTo(endX, endY);
-    gfx.strokePath();
+    const tracePath = () => {
+      gfx.beginPath();
+      gfx.moveTo(startX, startY);
+      if (floorChannelY !== undefined) {
+        // Route down into stone floor channel along real terrain, then up door pier to rune seal
+        const cornerX = endX - 18;
+        gfx.lineTo(startX, floorChannelY);
+        gfx.lineTo(cornerX, floorChannelY);
+        gfx.lineTo(cornerX, endY);
+        gfx.lineTo(endX, endY);
+      } else {
+        gfx.lineTo(startX, endY);
+        gfx.lineTo(endX, endY);
+      }
+      gfx.strokePath();
+    };
+
+    // Recessed carved stone conduit channel embedded into architecture
+    gfx.lineStyle(6, 0x121c1a, 0.85);
+    tracePath();
+
+    // Inner rune energy thread lighting clearly when pressure mechanism engages
+    gfx.lineStyle(
+      lit ? 3.8 : floorChannelY !== undefined ? 2.4 : 1.6,
+      lit ? litColor : floorChannelY !== undefined ? litColor : 0x2f4d4b,
+      lit ? 0.96 : floorChannelY !== undefined ? 0.34 : 0.45
+    );
+    tracePath();
+
+    // Ancient stone rune junction nodes along conduit turns & door socket
+    gfx.fillStyle(lit ? litColor : 0x253d3b, lit ? 0.92 : 0.65);
+    if (floorChannelY !== undefined) {
+      const cornerX = endX - 18;
+      gfx.fillCircle(startX, floorChannelY, lit ? 4.5 : 3.2);
+      gfx.fillCircle(cornerX, floorChannelY, lit ? 4.8 : 3.4);
+      gfx.fillCircle(cornerX, endY, lit ? 4.8 : 3.4);
+    } else {
+      gfx.fillCircle(startX, startY + 6, lit ? 4.5 : 3.2);
+      gfx.fillCircle(startX, endY, lit ? 5 : 3.5);
+      gfx.fillCircle(endX - 18, endY, lit ? 4.5 : 3);
+    }
   }
 }

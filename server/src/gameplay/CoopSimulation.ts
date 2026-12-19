@@ -8,8 +8,11 @@ import {
   type SoundKind,
   type SyncedListenerSnapshot,
 } from "./ListenerAI.js";
+import { findServerShopItem } from "./ShopRegistry.js";
+import { WORLD_REGION_GRAPH, type WorldRegionId } from "./WorldGraph.js";
 import {
   getRoomBlueprint,
+  WORLD_ROOMS,
   type EnemySpawnDef,
   type ServerRoomBlueprint,
   type ZoneDef,
@@ -66,6 +69,7 @@ export type SyncedPlayerState = {
   slot: 1 | 2;
   sessionId: string | null;
   characterId: "character_a" | "character_b";
+  roomId?: string;
   connected: boolean;
   reconnecting: boolean;
   x: number;
@@ -119,8 +123,16 @@ export type PersistentWorldStateSnapshot = {
   unlockedPassages: string[];
   activatedShelters: string[];
   discoveredSecrets: string[];
+  collectedShards: string[];
   worldChanges: string[];
 };
+
+export type EchoResonanceFeedbackKind =
+  | "amber_armed"
+  | "cyan_armed"
+  | "solved"
+  | "missed"
+  | "wrong_character";
 
 export type WorldSnapshot = {
   serverTime: number;
@@ -161,12 +173,51 @@ export type WorldSnapshot = {
     hits: number;
     lastHitTime: number;
   } | null;
+  trainingTargets?: Array<{
+    id: string;
+    characterId?: "character_a" | "character_b";
+    x: number;
+    y: number;
+    hits: number;
+    lastHitTime: number;
+  }>;
+  echoResonance?: {
+    solved: boolean;
+    amberArmedMs: number;
+    cyanArmedMs: number;
+    syncWindowMs: number;
+    amberX: number;
+    amberY: number;
+    cyanX: number;
+    cyanY: number;
+    centerX: number;
+    centerY: number;
+    lastFeedback: EchoResonanceFeedbackKind | null;
+    feedbackSeq: number;
+  } | null;
+  shopState?: {
+    availableShards: number;
+    totalShardsCollected: number;
+    spentShards: number;
+    purchasedIds: string[];
+  };
+  trapSync?: {
+    simTimeMs: number;
+    fallingStates: Record<string, { state: "solid" | "shaking" | "fallen"; timerMs: number }>;
+    timedFlags: Record<string, number>;
+  };
   expeditionComplete: boolean;
 };
 
 export type EchoClawHitResult = {
   targetId: string;
-  kind: "training_target" | "sentinel" | "shortcut";
+  kind:
+    | "training_target"
+    | "sentinel"
+    | "shortcut"
+    | "resonance_amber"
+    | "resonance_cyan"
+    | "gear_switch";
   x: number;
   y: number;
 };
@@ -268,6 +319,11 @@ export class CoopSimulation {
   } | null = null;
   private trainingTargetHits = 0;
   private lastTrainingTargetHitTime = 0;
+  private readonly trainingHitsById = new Map<string, { hits: number; lastHitTime: number }>();
+  private resonanceAmberRemainingMs = 0;
+  private resonanceCyanRemainingMs = 0;
+  private resonanceFeedback: EchoResonanceFeedbackKind | null = null;
+  private resonanceFeedbackSeq = 0;
   private attackSwingSeq = 0;
   private readonly hitSwingsByTarget = new Map<string, number>();
   private pendingTeamRestoreNotice: string | null = null;
@@ -282,7 +338,13 @@ export class CoopSimulation {
   private readonly unlockedPassages = new Set<string>();
   private readonly activatedShelters = new Set<string>();
   private readonly globalDiscoveredSecrets = new Set<string>();
+  private readonly collectedShards = new Set<string>();
+  private readonly purchasedShopItems = new Set<string>();
+  private spentEchoShards = 0;
   private readonly worldChanges = new Set<string>();
+  private roomSimTimeMs = 0;
+  private readonly fallingStates = new Map<string, { state: "solid" | "shaking" | "fallen"; timerMs: number }>();
+  private readonly timedFlags = new Map<string, number>();
 
   constructor(
     slot1: { sessionId: string | null; characterId: "character_a" | "character_b" },
@@ -301,10 +363,59 @@ export class CoopSimulation {
     this.enemies = this.createEnemiesForRoom(this.room);
     this.listener = this.room.listener ? new ListenerAI(this.room.listener) : null;
     this.npcDialogueIndex = 0;
+    this.roomSimTimeMs = 0;
+    this.fallingStates.clear();
+    this.timedFlags.clear();
   }
 
   getRoomId(): string {
     return this.roomId;
+  }
+
+  restoreDiscovery(
+    regions: unknown,
+    transitions: unknown,
+    shelters: unknown
+  ): boolean {
+    let changed = false;
+    if (Array.isArray(regions)) {
+      for (const r of regions) {
+        if (
+          typeof r === "string" &&
+          r in WORLD_REGION_GRAPH &&
+          !this.discoveredRegions.has(r)
+        ) {
+          this.discoveredRegions.add(r);
+          changed = true;
+        }
+      }
+    }
+    if (Array.isArray(transitions)) {
+      for (const t of transitions) {
+        if (typeof t !== "string" || this.exploredTransitions.has(t)) {
+          continue;
+        }
+        const [rId, tId] = t.split(":");
+        const room = rId ? WORLD_ROOMS[rId] : undefined;
+        if (room && room.transitions.some((tr) => tr.id === tId)) {
+          this.exploredTransitions.add(t);
+          changed = true;
+        }
+      }
+    }
+    if (Array.isArray(shelters)) {
+      for (const s of shelters) {
+        if (
+          typeof s === "string" &&
+          WORLD_REGION_GRAPH[s as WorldRegionId]?.isShelter &&
+          !this.activatedShelters.has(s)
+        ) {
+          this.activatedShelters.add(s);
+          changed = true;
+        }
+      }
+    }
+    return changed;
   }
 
   setPlayerConnection(
@@ -520,9 +631,14 @@ export class CoopSimulation {
     const hits: EchoClawHitResult[] = [];
     let shortcutOpenedNotice: string | undefined;
 
-    // 1. Check Shelter Combat Training Target (never friendly fire, never self hit)
-    const dummy = this.room.trainingTarget;
-    if (dummy && this.hitSwingsByTarget.get(dummy.id) !== swingId) {
+    // 1. Check Sanctuary Combat Training Targets (never friendly fire, never self hit)
+    const trainingList =
+      this.room.trainingTargets ??
+      (this.room.trainingTarget ? [this.room.trainingTarget] : []);
+    for (const dummy of trainingList) {
+      if (this.hitSwingsByTarget.get(dummy.id) === swingId) {
+        continue;
+      }
       const dummyBox = {
         left: dummy.x - 28,
         top: dummy.y - 74,
@@ -531,8 +647,11 @@ export class CoopSimulation {
       };
       if (rectsOverlap(hitbox, dummyBox)) {
         this.hitSwingsByTarget.set(dummy.id, swingId);
+        const now = Date.now();
+        const prev = this.trainingHitsById.get(dummy.id) ?? { hits: 0, lastHitTime: 0 };
+        this.trainingHitsById.set(dummy.id, { hits: prev.hits + 1, lastHitTime: now });
         this.trainingTargetHits += 1;
-        this.lastTrainingTargetHitTime = Date.now();
+        this.lastTrainingTargetHitTime = now;
         this.echoMeter = Math.min(MAX_ECHO_METER, this.echoMeter + 12);
         hits.push({
           targetId: dummy.id,
@@ -540,6 +659,88 @@ export class CoopSimulation {
           x: dummy.x,
           y: dummy.y - 36,
         });
+      }
+    }
+
+    // 1b. Check Optional Echo Resonance Co-op Crystals (synchronized Ash-Kip Amber + Frost-Kip Cyan strike)
+    const resonance = this.room.echoResonancePuzzle;
+    if (resonance && !this.hasWorldFlag(resonance.flagId)) {
+      const amber = resonance.amberCrystal;
+      const cyan = resonance.cyanCrystal;
+      const amberBox = { left: amber.x - 32, top: amber.y - 78, width: 64, height: 78 };
+      const cyanBox = { left: cyan.x - 32, top: cyan.y - 78, width: 64, height: 78 };
+
+      if (
+        this.hitSwingsByTarget.get(amber.id) !== swingId &&
+        rectsOverlap(hitbox, amberBox)
+      ) {
+        this.hitSwingsByTarget.set(amber.id, swingId);
+        if (player.characterId === "character_a") {
+          hits.push({
+            targetId: amber.id,
+            kind: "resonance_amber",
+            x: amber.x,
+            y: amber.y - 38,
+          });
+          this.resonanceAmberRemainingMs = resonance.syncWindowMs;
+          if (this.resonanceCyanRemainingMs > 0) {
+            this.resonanceAmberRemainingMs = 0;
+            this.resonanceCyanRemainingMs = 0;
+            this.resonanceFeedback = "solved";
+            this.resonanceFeedbackSeq += 1;
+            this.openedShortcuts.add(resonance.flagId);
+            this.unlockedPassages.add(resonance.flagId);
+            this.worldChanges.add(`resonance:${resonance.flagId}`);
+            this.echoMeter = Math.min(MAX_ECHO_METER, this.echoMeter + 35);
+            this.sharedHalfHearts = MAX_SHARED_HALF_HEARTS;
+            shortcutOpenedNotice =
+              "ECHO RESONANCE AWAKENED! Sanctuary Relic Vault Unsealed (+35 Echo & Restored)";
+          } else {
+            this.resonanceFeedback = "amber_armed";
+            this.resonanceFeedbackSeq += 1;
+          }
+        } else {
+          this.resonanceFeedback = "wrong_character";
+          this.resonanceFeedbackSeq += 1;
+          shortcutOpenedNotice = "Amber Crystal answers Ash-Kip's Echo Claw!";
+        }
+      }
+
+      if (
+        !this.hasWorldFlag(resonance.flagId) &&
+        this.hitSwingsByTarget.get(cyan.id) !== swingId &&
+        rectsOverlap(hitbox, cyanBox)
+      ) {
+        this.hitSwingsByTarget.set(cyan.id, swingId);
+        if (player.characterId === "character_b") {
+          hits.push({
+            targetId: cyan.id,
+            kind: "resonance_cyan",
+            x: cyan.x,
+            y: cyan.y - 38,
+          });
+          this.resonanceCyanRemainingMs = resonance.syncWindowMs;
+          if (this.resonanceAmberRemainingMs > 0) {
+            this.resonanceAmberRemainingMs = 0;
+            this.resonanceCyanRemainingMs = 0;
+            this.resonanceFeedback = "solved";
+            this.resonanceFeedbackSeq += 1;
+            this.openedShortcuts.add(resonance.flagId);
+            this.unlockedPassages.add(resonance.flagId);
+            this.worldChanges.add(`resonance:${resonance.flagId}`);
+            this.echoMeter = Math.min(MAX_ECHO_METER, this.echoMeter + 35);
+            this.sharedHalfHearts = MAX_SHARED_HALF_HEARTS;
+            shortcutOpenedNotice =
+              "ECHO RESONANCE AWAKENED! Sanctuary Relic Vault Unsealed (+35 Echo & Restored)";
+          } else {
+            this.resonanceFeedback = "cyan_armed";
+            this.resonanceFeedbackSeq += 1;
+          }
+        } else {
+          this.resonanceFeedback = "wrong_character";
+          this.resonanceFeedbackSeq += 1;
+          shortcutOpenedNotice = "Cyan Crystal answers Frost-Kip's Echo Claw!";
+        }
       }
     }
 
@@ -573,6 +774,7 @@ export class CoopSimulation {
     for (const wall of this.room.shortcutWalls) {
       if (
         wall.kind === "gate" ||
+        wall.kind === "echo_bridge" ||
         wall.interactRadius <= 0 ||
         this.hasWorldFlag(wall.flagId) ||
         this.hitSwingsByTarget.get(wall.id) === swingId
@@ -609,6 +811,32 @@ export class CoopSimulation {
       }
     }
 
+    // 4. Echo Claw Gear Switches (opens timed mechanism gates / pauses crushers)
+    for (const gs of this.room.gearSwitches ?? []) {
+      if (this.hitSwingsByTarget.get(gs.id) === swingId) {
+        continue;
+      }
+      const gearBox = {
+        left: gs.x - 36,
+        top: gs.y - 68,
+        width: 72,
+        height: 68,
+      };
+      if (rectsOverlap(hitbox, gearBox)) {
+        this.hitSwingsByTarget.set(gs.id, swingId);
+        const dur = gs.timedDurationMs ?? 11000;
+        this.timedFlags.set(gs.flagId, dur);
+        this.echoMeter = Math.min(MAX_ECHO_METER, this.echoMeter + 8);
+        shortcutOpenedNotice = gs.notice;
+        hits.push({
+          targetId: gs.id,
+          kind: "gear_switch",
+          x: gs.x,
+          y: gs.y - 36,
+        });
+      }
+    }
+
     if (direction === "left") {
       player.facing = -1;
     } else if (direction === "right") {
@@ -631,17 +859,60 @@ export class CoopSimulation {
   handleInteractionRequest(sessionId: string): {
     accepted: boolean;
     reason?: string;
-    effect?: "crystal_pulse" | "npc_talk" | "lever_pulled" | "shortcut_opened";
+    effect?:
+      | "crystal_pulse"
+      | "echo_nest_heal"
+      | "npc_talk"
+      | "shop_open"
+      | "door_enter"
+      | "lever_pulled"
+      | "shortcut_opened";
     notice?: string;
+    shopGreeting?: { npcName: string; greeting: string };
+    transitionedTo?: {
+      roomId: string;
+      roomTitle: string;
+      spawnKey: string;
+      spawnA: { x: number; y: number };
+      spawnB: { x: number; y: number };
+      transitionSeq: number;
+    };
   } {
     const player = this.players.find((p) => p.sessionId === sessionId);
     if (!player || !player.connected) {
       return { accepted: false, reason: "Player not connected." };
     }
 
+    // 0. Interact-triggered transitions (e.g. Sanctuary Shop Entrance & Exit doorways)
+    for (const transition of this.room.transitions) {
+      if (transition.triggerMode !== "interact" || !this.isTransitionUnlocked(transition)) {
+        continue;
+      }
+      if (this.isInsideTransition(player, transition)) {
+        if (this.transitionLockMs > 0) {
+          return { accepted: false };
+        }
+        this.exploredTransitions.add(`${this.roomId}:${transition.id}`);
+        const transitionedTo = this.loadRoom(
+          transition.targetRoomId,
+          transition.targetSpawnKey
+        );
+        return {
+          accepted: true,
+          effect: "door_enter",
+          transitionedTo,
+        };
+      }
+    }
+
     // 1. Unlockable / breakable shortcut walls (with optional directional side check)
     for (const wall of this.room.shortcutWalls) {
-      if (wall.kind === "gate" || wall.interactRadius <= 0 || this.hasWorldFlag(wall.flagId)) {
+      if (
+        wall.kind === "gate" ||
+        wall.kind === "echo_bridge" ||
+        wall.interactRadius <= 0 ||
+        this.hasWorldFlag(wall.flagId)
+      ) {
         continue;
       }
       const cx = wall.x;
@@ -696,13 +967,36 @@ export class CoopSimulation {
       };
     }
 
-    // 3. NPC dialogue interaction
+    // 2b. Gear Switches (crank timed mechanism via Interact key too)
+    for (const gs of this.room.gearSwitches ?? []) {
+      const distGear = Math.hypot(player.x - gs.x, player.y - gs.y);
+      if (distGear > gs.interactRadius) {
+        continue;
+      }
+      const dur = gs.timedDurationMs ?? 11000;
+      this.timedFlags.set(gs.flagId, dur);
+      return {
+        accepted: true,
+        effect: "lever_pulled",
+        notice: gs.notice,
+      };
+    }
+
+    // 3. NPC dialogue & Shopkeeper interaction
     const npc = this.room.npc;
     if (npc && npc.lines.length > 0) {
       const npcDist = Math.hypot(player.x - npc.x, player.y - npc.y);
       if (npcDist <= npc.interactRadius) {
         const line = npc.lines[this.npcDialogueIndex % npc.lines.length];
         this.npcDialogueIndex += 1;
+        if (npc.id === "r2_shopkeeper" || npc.id === "r5_shopkeeper") {
+          return {
+            accepted: true,
+            effect: "shop_open",
+            shopGreeting: { npcName: npc.name, greeting: line },
+            notice: `${npc.name}: "${line}"`,
+          };
+        }
         return {
           accepted: true,
           effect: "npc_talk",
@@ -738,7 +1032,30 @@ export class CoopSimulation {
     if (this.crystalCooldownMs > 0) {
       return {
         accepted: false,
-        reason: "Resonance Crystal is recharging.",
+        reason: this.room.isShelter
+          ? "The Echo Nest crystal hums peacefully."
+          : "Resonance Crystal is recharging.",
+      };
+    }
+
+    if (this.room.isShelter) {
+      this.crystalCooldownMs = 1200;
+      this.sharedHalfHearts = MAX_SHARED_HALF_HEARTS;
+      const nestCp = this.room.checkpoints[0];
+      if (nestCp) {
+        this.activeCheckpointId = nestCp.id;
+        this.lastActivatedCheckpointTarget = {
+          roomId: this.roomId,
+          checkpointId: nestCp.id,
+          spawnA: { ...nestCp.spawnA },
+          spawnB: { ...nestCp.spawnB },
+        };
+        this.activatedShelters.add(this.room.regionId);
+      }
+      return {
+        accepted: true,
+        effect: "echo_nest_heal",
+        notice: "Rested at the Echo Nest — Team Health & Checkpoint Restored!",
       };
     }
 
@@ -759,6 +1076,7 @@ export class CoopSimulation {
     soundWaves: SoundWaveBroadcast[];
     activatedCheckpoint: string | null;
     discoveredSecret: string | null;
+    collectedShards: Array<{ shardId: string; roomId: string; collectedCount: number; roomShardCount: number }>;
     headPatEvent: {
       ashSessionId: string;
       frostSessionId: string;
@@ -784,6 +1102,12 @@ export class CoopSimulation {
     }> = [];
     let activatedCheckpoint: string | null = null;
     let discoveredSecret: string | null = null;
+    const newlyCollectedShards: Array<{
+      shardId: string;
+      roomId: string;
+      collectedCount: number;
+      roomShardCount: number;
+    }> = [];
 
     let transitionedTo: {
       roomId: string;
@@ -797,6 +1121,25 @@ export class CoopSimulation {
 
     if (this.crystalCooldownMs > 0) {
       this.crystalCooldownMs = Math.max(0, this.crystalCooldownMs - deltaMs);
+    }
+    const resPuzzle = this.room.echoResonancePuzzle;
+    if (resPuzzle && !this.hasWorldFlag(resPuzzle.flagId)) {
+      const hadAmber = this.resonanceAmberRemainingMs > 0;
+      const hadCyan = this.resonanceCyanRemainingMs > 0;
+      if (hadAmber) {
+        this.resonanceAmberRemainingMs = Math.max(0, this.resonanceAmberRemainingMs - deltaMs);
+      }
+      if (hadCyan) {
+        this.resonanceCyanRemainingMs = Math.max(0, this.resonanceCyanRemainingMs - deltaMs);
+      }
+      if ((hadAmber && this.resonanceAmberRemainingMs <= 0) || (hadCyan && this.resonanceCyanRemainingMs <= 0)) {
+        this.resonanceAmberRemainingMs = 0;
+        this.resonanceCyanRemainingMs = 0;
+        this.resonanceFeedback = "missed";
+        this.resonanceFeedbackSeq += 1;
+        this.pendingTeamRestoreNotice =
+          "Echo Resonance faded — strike both Amber and Cyan crystals together!";
+      }
     }
     if (this.transitionLockMs > 0) {
       this.transitionLockMs = Math.max(0, this.transitionLockMs - deltaMs);
@@ -851,31 +1194,113 @@ export class CoopSimulation {
       this.doorOpen = true;
       this.unlockedPassages.add(`door:${this.roomId}`);
       this.worldChanges.add(`door_opened:${this.roomId}`);
+    } else if (
+      !this.room.door &&
+      plateADef &&
+      plateBDef &&
+      this.plateA &&
+      this.plateB
+    ) {
+      const plateTarget =
+        this.roomId === "room_03"
+          ? {
+              flag: "shortcut_passage_east",
+              notice: "Ancient Pressure Plates Aligned — Eastern Passage Unsealed!",
+            }
+          : this.roomId === "room_05"
+          ? {
+              flag: "shortcut_archives_siphon_door",
+              notice: "Siphon Twin Plates Aligned — Archive Floodgate Opened!",
+            }
+          : this.roomId === "room_06"
+          ? {
+              flag: "shortcut_canopy_east_gate",
+              notice: "Shattered Canopy Twin Seals Aligned — Sanctum Bridge & Golden Gate Unsealed!",
+            }
+          : null;
+      if (plateTarget && !this.hasWorldFlag(plateTarget.flag)) {
+        this.openedShortcuts.add(plateTarget.flag);
+        this.unlockedPassages.add(plateTarget.flag);
+        this.worldChanges.add(`shortcut:${plateTarget.flag}`);
+        this.pendingTeamRestoreNotice = plateTarget.notice;
+      }
     }
 
-    // 2. Checkpoints & Shelter activation tracking
-    for (const cp of this.room.checkpoints) {
-      if (cp.id === this.activeCheckpointId) {
-        continue;
+    // 1b. Deterministic clock + falling slabs + timed gear flags
+    this.roomSimTimeMs += deltaMs;
+    for (const [k, rem] of this.timedFlags.entries()) {
+      const next = Math.max(0, rem - deltaMs);
+      if (next <= 0) {
+        this.timedFlags.delete(k);
+      } else {
+        this.timedFlags.set(k, next);
       }
+    }
+    for (const fp of this.room.fallingPlatforms ?? []) {
+      const st = this.fallingStates.get(fp.id) ?? { state: "solid" as const, timerMs: 0 };
+      if (st.state === "solid") {
+        const stepped = this.players.some(
+          (p) =>
+            p.connected &&
+            p.isGrounded &&
+            p.x >= fp.x - 10 &&
+            p.x <= fp.x + fp.width + 10 &&
+            Math.abs(p.y - fp.y) <= 16
+        );
+        if (stepped) {
+          st.state = "shaking";
+          st.timerMs = fp.delayMs ?? 750;
+        }
+      } else if (st.state === "shaking") {
+        st.timerMs -= deltaMs;
+        if (st.timerMs <= 0) {
+          st.state = "fallen";
+          st.timerMs = fp.respawnMs ?? 2400;
+        }
+      } else if (st.state === "fallen") {
+        st.timerMs -= deltaMs;
+        if (st.timerMs <= 0) {
+          st.state = "solid";
+          st.timerMs = 0;
+        }
+      }
+      this.fallingStates.set(fp.id, st);
+    }
+
+    // 2. Checkpoints & Shelter activation / Echo Nest healing
+    for (const cp of this.room.checkpoints) {
       const touched = this.players.some(
         (p) =>
           p.connected &&
-          Math.abs(p.x - cp.x) <= 44 &&
-          Math.abs(p.y - cp.y) <= 54
+          Math.abs(p.x - cp.x) <= 52 &&
+          Math.abs(p.y - cp.y) <= 58
       );
-      if (touched) {
-        this.activeCheckpointId = cp.id;
+      if (!touched) {
+        continue;
+      }
+      const needsHeal = this.room.isShelter && this.sharedHalfHearts < MAX_SHARED_HALF_HEARTS;
+      const alreadyActive = cp.id === this.activeCheckpointId;
+      if (alreadyActive && !needsHeal) {
+        continue;
+      }
+      this.activeCheckpointId = cp.id;
+      if (!alreadyActive) {
         activatedCheckpoint = cp.id;
-        this.lastActivatedCheckpointTarget = {
-          roomId: this.roomId,
-          checkpointId: cp.id,
-          spawnA: { ...cp.spawnA },
-          spawnB: { ...cp.spawnB },
-        };
-        if (this.room.isShelter) {
-          this.activatedShelters.add(this.room.regionId);
-          this.worldChanges.add(`shelter_lit:${this.room.regionId}`);
+      }
+      this.lastActivatedCheckpointTarget = {
+        roomId: this.roomId,
+        checkpointId: cp.id,
+        spawnA: { ...cp.spawnA },
+        spawnB: { ...cp.spawnB },
+      };
+      if (this.room.isShelter || this.roomId === "room_01") {
+        this.sharedHalfHearts = MAX_SHARED_HALF_HEARTS;
+      }
+      if (this.room.isShelter) {
+        this.activatedShelters.add(this.room.regionId);
+        this.worldChanges.add(`shelter_lit:${this.room.regionId}`);
+        if (alreadyActive && needsHeal) {
+          this.pendingTeamRestoreNotice = "Echo Nest Warmth Restored Team Health!";
         }
       }
     }
@@ -898,6 +1323,34 @@ export class CoopSimulation {
         this.globalDiscoveredSecrets.add(secret.id);
         this.worldChanges.add(`secret:${secret.id}`);
         discoveredSecret = secret.id;
+      }
+    }
+
+    // 3b. Echo Shards (server-authoritative, one-time per shard ID, no duplicates)
+    const roomShards = this.room.echoShards ?? [];
+    for (const shard of roomShards) {
+      if (this.collectedShards.has(shard.id)) {
+        continue;
+      }
+      const radius = shard.collectRadius ?? 44;
+      const touched = this.players.some(
+        (p) =>
+          p.connected &&
+          Math.hypot(p.x - shard.x, p.y - 24 - shard.y) <= radius
+      );
+      if (touched) {
+        this.collectedShards.add(shard.id);
+        this.worldChanges.add(`shard:${shard.id}`);
+        this.echoMeter = Math.min(MAX_ECHO_METER, this.echoMeter + 10);
+        const roomCollectedCount = roomShards.filter((s) =>
+          this.collectedShards.has(s.id)
+        ).length;
+        newlyCollectedShards.push({
+          shardId: shard.id,
+          roomId: this.roomId,
+          collectedCount: roomCollectedCount,
+          roomShardCount: roomShards.length,
+        });
       }
     }
 
@@ -947,9 +1400,9 @@ export class CoopSimulation {
       transitionedTo = hazardTransition;
     }
 
-    // 7. Final demo completion check (Room 11 Horizon Summit Overlook) & Multi-way Transitions
+    // 7. Final demo completion check (Room 13 Horizon Summit Overlook) & Multi-way Transitions
     const exitTransition = this.room.transitions.find((t) => t.id === "exit_portal");
-    if (this.room.order === 11) {
+    if (this.room.order === 13) {
       const bothAtHorizon = this.players.every(
         (p) => p.connected && Math.abs(p.x - 2240) <= 130 && Math.abs(p.y - 560) <= 95
       );
@@ -969,7 +1422,7 @@ export class CoopSimulation {
 
     if (!transitionedTo && this.transitionLockMs <= 0) {
       for (const transition of this.room.transitions) {
-        if (!this.isTransitionUnlocked(transition)) {
+        if (transition.triggerMode === "interact" || !this.isTransitionUnlocked(transition)) {
           continue;
         }
         const bothInZone = this.players.every(
@@ -1004,6 +1457,7 @@ export class CoopSimulation {
       soundWaves,
       activatedCheckpoint,
       discoveredSecret,
+      collectedShards: newlyCollectedShards,
       headPatEvent,
       transitionedTo,
     };
@@ -1095,7 +1549,10 @@ export class CoopSimulation {
       regionId: this.room.regionId,
       roomOrder: this.room.order,
       roomTitle: this.room.title,
-      players: [{ ...this.players[0] }, { ...this.players[1] }],
+      players: [
+        { ...this.players[0], roomId: this.roomId },
+        { ...this.players[1], roomId: this.roomId },
+      ],
       plates: {
         plateA: this.plateA,
         plateB: this.plateB,
@@ -1115,6 +1572,7 @@ export class CoopSimulation {
         unlockedPassages: Array.from(this.unlockedPassages),
         activatedShelters: Array.from(this.activatedShelters),
         discoveredSecrets: Array.from(this.globalDiscoveredSecrets),
+        collectedShards: Array.from(this.collectedShards),
         worldChanges: Array.from(this.worldChanges),
       },
       enemies: this.enemies.map((e) => ({ ...e })),
@@ -1138,7 +1596,97 @@ export class CoopSimulation {
             lastHitTime: this.lastTrainingTargetHitTime,
           }
         : null,
+      trainingTargets: (
+        this.room.trainingTargets ??
+        (this.room.trainingTarget ? [this.room.trainingTarget] : [])
+      ).map((t) => {
+        const stat = this.trainingHitsById.get(t.id);
+        return {
+          id: t.id,
+          characterId: t.characterId,
+          x: t.x,
+          y: t.y,
+          hits: stat?.hits ?? 0,
+          lastHitTime: stat?.lastHitTime ?? 0,
+        };
+      }),
+      echoResonance: this.room.echoResonancePuzzle
+        ? {
+            solved: this.hasWorldFlag(this.room.echoResonancePuzzle.flagId),
+            amberArmedMs: this.resonanceAmberRemainingMs,
+            cyanArmedMs: this.resonanceCyanRemainingMs,
+            syncWindowMs: this.room.echoResonancePuzzle.syncWindowMs,
+            amberX: this.room.echoResonancePuzzle.amberCrystal.x,
+            amberY: this.room.echoResonancePuzzle.amberCrystal.y,
+            cyanX: this.room.echoResonancePuzzle.cyanCrystal.x,
+            cyanY: this.room.echoResonancePuzzle.cyanCrystal.y,
+            centerX: this.room.echoResonancePuzzle.centerX,
+            centerY: this.room.echoResonancePuzzle.centerY,
+            lastFeedback: this.resonanceFeedback,
+            feedbackSeq: this.resonanceFeedbackSeq,
+          }
+        : null,
+      shopState: {
+        availableShards: Math.max(0, this.collectedShards.size - this.spentEchoShards),
+        totalShardsCollected: this.collectedShards.size,
+        spentShards: this.spentEchoShards,
+        purchasedIds: Array.from(this.purchasedShopItems),
+      },
+      trapSync:
+        (this.room.movingPlatforms?.length ?? 0) > 0 ||
+        (this.room.fallingPlatforms?.length ?? 0) > 0 ||
+        (this.room.timedTraps?.length ?? 0) > 0 ||
+        (this.room.gearSwitches?.length ?? 0) > 0
+          ? {
+              simTimeMs: this.roomSimTimeMs,
+              fallingStates: Object.fromEntries(this.fallingStates.entries()),
+              timedFlags: Object.fromEntries(this.timedFlags.entries()),
+            }
+          : undefined,
       expeditionComplete: this.expeditionComplete,
+    };
+  }
+
+  handleShopPurchase(
+    sessionId: string,
+    rawItemId: unknown
+  ): { accepted: boolean; notice?: string; reason?: string } {
+    const player = this.players.find((p) => p.sessionId === sessionId);
+    if (!player || !player.connected) {
+      return { accepted: false, reason: "Player not connected." };
+    }
+    const isSanctuaryShop = this.roomId === "room_02_shop";
+    const isArchivesShop =
+      this.room.npc?.id === "r5_shopkeeper" &&
+      Math.hypot(player.x - this.room.npc.x, player.y - this.room.npc.y) <=
+        this.room.npc.interactRadius + 90;
+    if (!isSanctuaryShop && !isArchivesShop) {
+      return {
+        accepted: false,
+        reason: "Speak with a Curio Shopkeeper inside their shop to trade.",
+      };
+    }
+    const itemId = typeof rawItemId === "string" ? rawItemId : "";
+    const item = findServerShopItem(itemId);
+    if (!item) {
+      return { accepted: false, reason: "Item unavailable in shop catalog." };
+    }
+    if (this.purchasedShopItems.has(item.id)) {
+      return { accepted: false, reason: `${item.name} is already owned.` };
+    }
+    const available = this.collectedShards.size - this.spentEchoShards;
+    if (available < item.priceShards) {
+      return {
+        accepted: false,
+        reason: `Need ${item.priceShards} Echo Shards (currently have ${available}).`,
+      };
+    }
+    this.spentEchoShards += item.priceShards;
+    this.purchasedShopItems.add(item.id);
+    this.worldChanges.add(`shop:${item.id}`);
+    return {
+      accepted: true,
+      notice: `Purchased ${item.name} (${item.priceShards} Echo Shards)!`,
     };
   }
 
@@ -1251,10 +1799,18 @@ export class CoopSimulation {
 
     this.plateA = false;
     this.plateB = false;
-    this.doorOpen = restored?.doorOpen ?? false;
+    this.doorOpen =
+      (restored?.doorOpen ?? false) ||
+      (targetRoomId === "room_01" && spawnKey === "from_east");
+    if (this.doorOpen && targetRoomId === "room_01") {
+      this.unlockedPassages.add("door:room_01");
+    }
     this.activeCheckpointId = restored?.activeCheckpointId ?? null;
     this.discoveredSecrets = new Set(restored?.discoveredSecrets ?? []);
     this.crystalCooldownMs = 0;
+    this.resonanceAmberRemainingMs = 0;
+    this.resonanceCyanRemainingMs = 0;
+    this.resonanceFeedback = null;
     this.expeditionComplete = false;
     this.transitionLockMs = 1300;
     this.transitionSeq += 1;
@@ -1278,6 +1834,9 @@ export class CoopSimulation {
     this.enemies = this.createEnemiesForRoom(this.room);
     this.listener = this.room.listener ? new ListenerAI(this.room.listener) : null;
     this.npcDialogueIndex = 0;
+    this.roomSimTimeMs = 0;
+    this.fallingStates.clear();
+    this.timedFlags.clear();
 
     return {
       roomId: this.roomId,
@@ -1489,13 +2048,99 @@ export class CoopSimulation {
         }
       }
     }
+
+    // Timed Traps (retaining deterministic parity with client PassageTrapsView)
+    const anyGearActive = this.timedFlags.size > 0;
+    for (const tr of this.room.timedTraps ?? []) {
+      for (const p of this.players) {
+        if (!p.connected || !p.sessionId || this.hurtCooldownBySlot[p.slot] > 0) {
+          continue;
+        }
+        let hitKind: string | null = null;
+        if (tr.kind === "timed_spikes") {
+          const cycle = tr.safeMs + tr.telegraphMs + tr.activeMs;
+          const phase = (this.roomSimTimeMs + (tr.phaseOffsetMs ?? 0)) % cycle;
+          if (
+            phase >= tr.safeMs + tr.telegraphMs &&
+            p.x >= tr.x &&
+            p.x <= tr.x + tr.width &&
+            p.y >= tr.y &&
+            p.y <= tr.y + tr.height + 16
+          ) {
+            hitKind = "timed_spikes";
+          }
+        } else if (tr.kind === "crushing_gate" && !anyGearActive) {
+          const cycle = tr.openMs + tr.warningMs + tr.slamMs + tr.retractMs;
+          const phase = (this.roomSimTimeMs + (tr.phaseOffsetMs ?? 0)) % cycle;
+          if (
+            phase >= tr.openMs + tr.warningMs &&
+            phase < tr.openMs + tr.warningMs + tr.slamMs &&
+            p.x >= tr.x &&
+            p.x <= tr.x + tr.width &&
+            p.y >= tr.y &&
+            p.y <= tr.closedY + 14
+          ) {
+            hitKind = "crushing_gate";
+          }
+        } else if (tr.kind === "rotating_blade") {
+          const period = Math.max(500, tr.periodMs);
+          const phase = ((this.roomSimTimeMs + (tr.phaseOffsetMs ?? 0)) % period) / period;
+          const alpha = 0.5 - 0.5 * Math.cos(phase * Math.PI * 2);
+          const bx = tr.x + (tr.endX - tr.x) * alpha;
+          const by = tr.y + (tr.endY - tr.y) * alpha;
+          if (Math.hypot(p.x - bx, p.y - 24 - by) <= tr.radius + 10) {
+            hitKind = "rotating_blade";
+          }
+        } else if (tr.kind === "water_jet") {
+          const cycle = tr.idleMs + tr.telegraphMs + tr.activeMs;
+          const phase = (this.roomSimTimeMs + (tr.phaseOffsetMs ?? 0)) % cycle;
+          if (
+            phase >= tr.idleMs + tr.telegraphMs &&
+            p.x >= tr.x &&
+            p.x <= tr.x + tr.width &&
+            p.y >= tr.y &&
+            p.y <= tr.y + tr.height + 14
+          ) {
+            hitKind = "water_jet";
+          }
+        }
+
+        if (hitKind) {
+          this.hurtCooldownBySlot[p.slot] = 1400;
+          const respawn = activeCp
+            ? p.slot === 1
+              ? activeCp.spawnA
+              : activeCp.spawnB
+            : p.slot === 1
+            ? fallbackSpawn.spawnA
+            : fallbackSpawn.spawnB;
+          const res = this.applyTeamDamage(p, 1, hitKind, respawn, hurtPlayers);
+          if (res.restored) {
+            return res.transition;
+          }
+        }
+      }
+    }
     return teamResetTransition;
   }
 
   private isInsideAnyZone(x: number, y: number, zones: ZoneDef[]): boolean {
-    return zones.some(
-      (z) => x >= z.x && x <= z.x + z.width && y >= z.y && y <= z.y + z.height
-    );
+    return zones.some((z) => {
+      let topOffset =
+        z.drainedFlagId && this.hasWorldFlag(z.drainedFlagId)
+          ? z.drainedTopOffset ?? z.height
+          : 0;
+      if (z.oscillateMs && z.oscillateOffset) {
+        const wave = 0.5 - 0.5 * Math.cos((this.roomSimTimeMs / z.oscillateMs) * Math.PI * 2);
+        topOffset += z.oscillateOffset * wave;
+      }
+      const top = z.y + topOffset;
+      const bottom = z.y + z.height;
+      if (top >= bottom) {
+        return false;
+      }
+      return x >= z.x && x <= z.x + z.width && y >= top && y <= bottom;
+    });
   }
 
   private isInsideTransition(

@@ -37,6 +37,13 @@ export class MatchmakingService {
     );
 
     try {
+      if (this.connection.isRemoteEndpoint()) {
+        callbacks.onStatusChange(
+          "searching",
+          "Waking multiplayer server and connecting to queue..."
+        );
+        await this.connection.ensureServerAwake();
+      }
       const guest = await GuestIdentityStore.ensure(
         this.connection.getEndpoint()
       );

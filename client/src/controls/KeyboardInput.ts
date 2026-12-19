@@ -67,6 +67,8 @@ export class KeyboardInput {
   private wasJumpHeld = false;
   private wasP1JumpHeld = false;
   private wasP2JumpHeld = false;
+  private mapToggleQueued = false;
+  private mapCloseQueued = false;
 
   constructor(scene: Phaser.Scene) {
     const keyboard = scene.input.keyboard;
@@ -108,6 +110,27 @@ export class KeyboardInput {
       Phaser.Input.Keyboard.KeyCodes.LEFT,
       Phaser.Input.Keyboard.KeyCodes.RIGHT,
     ]);
+
+    if (typeof window !== "undefined") {
+      const onWindowKeyDown = (event: KeyboardEvent) => {
+        if (event.repeat) {
+          return;
+        }
+        const targetTag = (event.target as HTMLElement | null)?.tagName;
+        if (targetTag === "INPUT" || targetTag === "TEXTAREA") {
+          return;
+        }
+        if (event.code === "KeyM" || event.key === "m" || event.key === "M") {
+          this.mapToggleQueued = true;
+        } else if (event.code === "Escape" || event.key === "Escape") {
+          this.mapCloseQueued = true;
+        }
+      };
+      window.addEventListener("keydown", onWindowKeyDown);
+      scene.events?.once(Phaser.Scenes.Events.SHUTDOWN, () => {
+        window.removeEventListener("keydown", onWindowKeyDown);
+      });
+    }
   }
 
   readAll(): ExtendedControlsSnapshot {
@@ -162,9 +185,23 @@ export class KeyboardInput {
       hurtTestPressed: Phaser.Input.Keyboard.JustDown(this.hurtKey),
       soundTestPressed: Phaser.Input.Keyboard.JustDown(this.soundKey),
       switchPressed: Phaser.Input.Keyboard.JustDown(this.switchKey),
-      mapTogglePressed: Phaser.Input.Keyboard.JustDown(this.mapKey),
-      mapClosePressed: Phaser.Input.Keyboard.JustDown(this.escKey),
+      mapTogglePressed: this.consumeMapToggle(),
+      mapClosePressed: this.consumeMapClose(),
     };
+  }
+
+  private consumeMapToggle(): boolean {
+    const phaserJustDown = Phaser.Input.Keyboard.JustDown(this.mapKey);
+    const queued = this.mapToggleQueued;
+    this.mapToggleQueued = false;
+    return phaserJustDown || queued;
+  }
+
+  private consumeMapClose(): boolean {
+    const phaserJustDown = Phaser.Input.Keyboard.JustDown(this.escKey);
+    const queued = this.mapCloseQueued;
+    this.mapCloseQueued = false;
+    return phaserJustDown || queued;
   }
 
   /**
@@ -238,8 +275,8 @@ export class KeyboardInput {
           Phaser.Input.Keyboard.JustDown(this.iP2AttackKey),
       },
       switchCameraPressed: Phaser.Input.Keyboard.JustDown(this.switchKey),
-      mapTogglePressed: Phaser.Input.Keyboard.JustDown(this.mapKey),
-      mapClosePressed: Phaser.Input.Keyboard.JustDown(this.escKey),
+      mapTogglePressed: this.consumeMapToggle(),
+      mapClosePressed: this.consumeMapClose(),
     };
   }
 }
