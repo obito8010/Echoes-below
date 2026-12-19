@@ -164,35 +164,33 @@ export const WORLD_BLUEPRINTS: Record<string, RoomBlueprint> = {
       { left: 1105, top: 385, width: 280, height: 26, mossyTop: true, cracked: false },
       { left: 1755, top: 650, width: 120, height: 26, mossyTop: true, cracked: false },
 
-      // 4. Area 4 — Combat Training Grounds & Right Waterfall Gorge (east cliff prevents pool-floor skip!)
-      { left: 1613, top: 755, width: 797, height: 365, mossyTop: true, cracked: false },
-      { left: 2410, top: 885, width: 350, height: 235, mossyTop: false, cracked: false },
-      { left: 2410, top: 816, width: 46, height: 69, mossyTop: false, cracked: true },
-      { left: 2760, top: 632, width: 70, height: 488, mossyTop: true, cracked: true },
+      // 4. Area 4 — Ancient Root Courtyard & Eastern Grotto (right water pool removed -> solid mossy floor)
+      { left: 1613, top: 755, width: 1147, height: 365, mossyTop: true, cracked: false },
+      // East Sanctuary Retaining Cliff extends cleanly flush to y = 520 underside (prevents pre-puzzle bottom skip)
+      { left: 2760, top: 548, width: 70, height: 572, mossyTop: false, cracked: true },
 
-      // 5. Area 5 — Echo Resonance Terrace + Optional Relic Vault + Canopy & Shop Building Terrace
+      // 5. Area 5 — Echo Resonance Terrace + Relic Vault Passage + Sanctuary Shop Terrace
       { left: 2295, top: 642, width: 118, height: 26, mossyTop: true, cracked: false },
       { left: 2285, top: 520, width: 689, height: 32, mossyTop: true, cracked: false },
-      { left: 2942, top: 391, width: 32, height: 129, cracked: true },
       // Canopy Overgrowth Archway + Sanctuary Shop Building Terrace (x = 2745..3210, top = 365)
       { left: 2745, top: 365, width: 465, height: 28, mossyTop: true, cracked: true },
+      // Sealed ancient stone-and-root barrier closing unintended Shop Terrace bypass (x = 3202..3350, top = 0..395)
+      { left: 3202, top: 0, width: 148, height: 395, mossyTop: false, cracked: true },
 
-      // 6. Area 6 — Cascade Descent Ledges -> Open Main Exit Landing (x = 2830..3400, top = 760)
-      { left: 3075, top: 498, width: 136, height: 26, mossyTop: true, cracked: false },
-      { left: 2920, top: 632, width: 150, height: 26, mossyTop: true, cracked: false },
+      // 6. Area 6 — Post-Puzzle Vault Descent Ledges -> Open Main Exit Landing (x = 2830..3400, top = 760)
+      { left: 3025, top: 524, width: 185, height: 26, mossyTop: true, cracked: false },
+      { left: 2905, top: 632, width: 168, height: 26, mossyTop: true, cracked: false },
       { left: 2830, top: 760, width: 570, height: 360, mossyTop: true, cracked: false },
     ],
     climbZones: [
-      { x: 478, y: 550, width: 44, height: 230 },
-      { x: 936, y: 525, width: 42, height: 280 },
-      { x: 1488, y: 525, width: 42, height: 280 },
-      { x: 2226, y: 510, width: 42, height: 245 },
-      { x: 2692, y: 355, width: 42, height: 165 },
-      { x: 3222, y: 355, width: 42, height: 405 },
+      { x: 478, y: 490, width: 44, height: 290 },
+      { x: 936, y: 465, width: 42, height: 340 },
+      { x: 1488, y: 465, width: 42, height: 340 },
+      { x: 2226, y: 455, width: 42, height: 300 },
+      { x: 2692, y: 300, width: 42, height: 220 },
     ],
     waterZones: [
       { x: 592, y: 802, width: 258, height: 83 },
-      { x: 2410, y: 802, width: 350, height: 83 },
     ],
     metalZones: [],
     hideZones: [],
@@ -200,29 +198,8 @@ export const WORLD_BLUEPRINTS: Record<string, RoomBlueprint> = {
     door: null,
     // Echo Nest Crystal (Rest + Heal to full 10 half-hearts anytime via Interact, in addition to touch heal)
     crystal: { x: 1190, y: 805 },
-    trainingTarget: {
-      id: "r2_training_ash",
-      characterId: "character_a",
-      label: "ASH-KIP TARGET",
-      x: 1940,
-      y: 755,
-    },
-    trainingTargets: [
-      {
-        id: "r2_training_ash",
-        characterId: "character_a",
-        label: "ASH-KIP TARGET",
-        x: 1940,
-        y: 755,
-      },
-      {
-        id: "r2_training_frost",
-        characterId: "character_b",
-        label: "FROST-KIP TARGET",
-        x: 2120,
-        y: 755,
-      },
-    ],
+    trainingTarget: null,
+    trainingTargets: [],
     echoResonancePuzzle: {
       id: "r2_echo_resonance",
       flagId: "echo_resonance_sanctuary",

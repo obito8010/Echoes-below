@@ -53,6 +53,7 @@ type ShortcutWallVisual = {
   kind: "breakable" | "gate" | "root_barrier" | "echo_bridge";
   wallRect: Phaser.GameObjects.Rectangle;
   detailGfx: Phaser.GameObjects.Graphics;
+  artStoneOverlay: Phaser.GameObjects.Image | null;
   artOverlay: Phaser.GameObjects.Image | null;
   body: Phaser.Physics.Arcade.StaticBody;
   isOpen: boolean;
@@ -160,7 +161,7 @@ export class CoopObjectsView {
     const hasAwakeningTempleAtlas =
       isAwakeningRoom &&
       scene.textures.exists(AWAKENING_ASSET_KEYS.TEMPLE_PACK) &&
-      scene.textures.get(AWAKENING_ASSET_KEYS.TEMPLE_PACK).has("awk_golden_doorway");
+      scene.textures.get(AWAKENING_ASSET_KEYS.TEMPLE_PACK).has("awk_sun_pedestal");
 
     const pA = blueprint.plates[0] ?? null;
     const pB = blueprint.plates[1] ?? null;
@@ -315,26 +316,18 @@ export class CoopObjectsView {
       solidGroup.add(this.doorRect);
       this.doorBody = this.doorRect.body as Phaser.Physics.Arcade.StaticBody;
 
-      if (isAwakeningRoom && hasAwakeningTempleAtlas) {
-        this.doorRect.setFillStyle(0x161b18, 0).setStrokeStyle(0, 0xfbbf24, 0);
-        this.doorArtOverlay = this.track(
-          scene.add
-            .image(d.x, doorCenterY, AWAKENING_ASSET_KEYS.TEMPLE_PACK, "awk_golden_doorway")
-            .setOrigin(0.5, 0.5)
-            .setDisplaySize(176, 224)
-            .setDepth(5.4)
-        );
-      } else if (
+      if (
         isAwakeningRoom &&
         hasPlatformAtlas &&
         scene.textures.get(SHELTER_ASSET_KEYS.PLATFORM_TILES).has("plat_pillar_wall")
       ) {
+        this.doorRect.setFillStyle(0x211e1a, 0).setStrokeStyle(0, 0x4f5c52, 0);
         this.doorArtOverlay = this.track(
           scene.add
-            .image(d.x, doorCenterY, SHELTER_ASSET_KEYS.PLATFORM_TILES, "plat_pillar_wall")
+            .image(d.x, doorCenterY - 4, SHELTER_ASSET_KEYS.PLATFORM_TILES, "plat_pillar_wall")
             .setOrigin(0.5, 0.5)
-            .setDisplaySize(d.width + 10, d.height + 4)
-            .setTint(0x8c968b)
+            .setDisplaySize(d.width + 14, d.height + 24)
+            .setTint(0x869286)
             .setDepth(5.2)
         );
       }
@@ -342,11 +335,11 @@ export class CoopObjectsView {
       this.doorSealLeft = this.track(
         scene.add
           .circle(
-            isAwakeningRoom && hasAwakeningTempleAtlas ? d.x - 16 : d.x - 9,
-            isAwakeningRoom && hasAwakeningTempleAtlas ? doorCenterY + 6 : doorCenterY - 18,
-            isAwakeningRoom && hasAwakeningTempleAtlas ? 4.5 : 7,
+            d.x - 9,
+            doorCenterY - 18,
+            6.5,
             isArtisticRoom ? 0x473827 : 0x1e3a46,
-            isAwakeningRoom && hasAwakeningTempleAtlas ? 0.72 : 0.95
+            isArtisticRoom ? 0.92 : 0.95
           )
           .setStrokeStyle(
             1.6,
@@ -358,11 +351,11 @@ export class CoopObjectsView {
       this.doorSealRight = this.track(
         scene.add
           .circle(
-            isAwakeningRoom && hasAwakeningTempleAtlas ? d.x + 16 : d.x + 9,
-            isAwakeningRoom && hasAwakeningTempleAtlas ? doorCenterY + 6 : doorCenterY + 18,
-            isAwakeningRoom && hasAwakeningTempleAtlas ? 4.5 : 7,
+            d.x + 9,
+            doorCenterY + 18,
+            6.5,
             isAwakeningRoom ? 0x16383b : isArtisticRoom ? 0x473827 : 0x1e3a46,
-            isAwakeningRoom && hasAwakeningTempleAtlas ? 0.72 : 0.95
+            isAwakeningRoom ? 0.92 : 0.95
           )
           .setStrokeStyle(
             1.6,
@@ -378,8 +371,8 @@ export class CoopObjectsView {
           this.conduitA,
           pA.x,
           pA.y + pA.height,
-          d.x - 16,
-          d.y + 128,
+          d.x - 10,
+          d.y + 88,
           false,
           isAwakeningRoom ? 0xfbbf24 : 0x5eead4,
           isAwakeningRoom ? 778 : undefined
@@ -391,8 +384,8 @@ export class CoopObjectsView {
           this.conduitB,
           pB.x,
           pB.y + pB.height,
-          d.x + 16,
-          d.y + 128,
+          d.x - 10,
+          d.y + 132,
           false,
           isAwakeningRoom ? 0x38bdf8 : 0x5eead4,
           isAwakeningRoom ? 790 : undefined
@@ -533,8 +526,9 @@ export class CoopObjectsView {
             : 0xf59e0b;
 
       const usePassagePillarArt = (isPassageRoom || isHollowBloomRoom) && hasPlatformAtlas && sw.kind === "gate";
+      const useShelterGateArt = isShelterRoom && hasPlatformAtlas && sw.kind === "gate";
       const useAwakeningRootArt = isAwakeningRoom && hasClimbAtlas && sw.kind === "root_barrier";
-      const hideShortcutRect = usePassagePillarArt || useAwakeningRootArt;
+      const hideShortcutRect = usePassagePillarArt || useAwakeningRootArt || useShelterGateArt;
       const wallRect = this.track(
         scene.add
           .rectangle(sw.x, centerY, sw.width, sw.height, fill, hideShortcutRect ? 0 : 0.94)
@@ -601,16 +595,37 @@ export class CoopObjectsView {
         detailGfx.strokeRect(sw.x - sw.width * 0.48, sw.y + 4, sw.width * 0.96, sw.height - 8);
       }
 
+      const artStoneOverlay =
+        !isEchoBridge && useAwakeningRootArt && hasPlatformAtlas
+          ? this.track(
+              scene.add
+                .image(sw.x, centerY + 4, SHELTER_ASSET_KEYS.PLATFORM_TILES, "plat_pillar_wall")
+                .setOrigin(0.5, 0.5)
+                .setDisplaySize(sw.width + 14, sw.height + 34)
+                .setTint(0x849184)
+                .setAlpha(0.95)
+                .setDepth(5.1)
+            )
+          : null;
+
       const artOverlay =
         isEchoBridge
           ? null
-          : (isPassageRoom || (isHollowBloomRoom && sw.kind === "gate")) && hasPlatformAtlas
+          : (isPassageRoom || isShelterRoom || (isHollowBloomRoom && sw.kind === "gate")) && hasPlatformAtlas
           ? this.track(
               scene.add
                 .image(sw.x, centerY, SHELTER_ASSET_KEYS.PLATFORM_TILES, "plat_pillar_wall")
                 .setOrigin(0.5, 0.5)
-                .setDisplaySize(sw.width + 14, sw.height + 8)
-                .setTint(isHollowBloomRoom ? 0x8b5cf6 : sw.kind === "gate" ? 0x62808c : 0x7ea5b0)
+                .setDisplaySize(sw.width + 16, sw.height + 10)
+                .setTint(
+                  isHollowBloomRoom
+                    ? 0x8b5cf6
+                    : isShelterRoom
+                      ? 0x9bb5ab
+                      : sw.kind === "gate"
+                        ? 0x62808c
+                        : 0x7ea5b0
+                )
                 .setAlpha(0.96)
                 .setDepth(5.5)
             )
@@ -619,10 +634,10 @@ export class CoopObjectsView {
               scene.add
                 .image(sw.x, centerY + 6, SHELTER_ASSET_KEYS.CLIMB_ROOTS, "climb_stone_roots")
                 .setOrigin(0.5, 0.5)
-                .setDisplaySize(sw.width + 48, sw.height + 36)
-                .setTint(0x98aa92)
+                .setDisplaySize(sw.width + 46, sw.height + 42)
+                .setTint(0x90a28c)
                 .setAlpha(0.96)
-                .setDepth(5.15)
+                .setDepth(5.18)
             )
           : (isAwakeningRoom || isShelterRoom || isHollowBloomRoom) && hasClimbAtlas
           ? this.track(
@@ -643,6 +658,7 @@ export class CoopObjectsView {
         kind: sw.kind,
         wallRect,
         detailGfx,
+        artStoneOverlay,
         artOverlay,
         body,
         isOpen: false,
@@ -1083,7 +1099,7 @@ export class CoopObjectsView {
     const hasAwakeningTempleAtlas =
       isAwakeningRoom &&
       this.scene.textures.exists(AWAKENING_ASSET_KEYS.TEMPLE_PACK) &&
-      this.scene.textures.get(AWAKENING_ASSET_KEYS.TEMPLE_PACK).has("awk_golden_doorway");
+      this.scene.textures.get(AWAKENING_ASSET_KEYS.TEMPLE_PACK).has("awk_sun_pedestal");
 
     if (pA && this.plateABox && this.plateAGlow) {
       if (activeA !== this.prevPlateA) {
@@ -1111,8 +1127,8 @@ export class CoopObjectsView {
           this.conduitA,
           pA.x,
           pA.y + pA.height,
-          this.blueprint.door.x - (isAwakeningRoom ? 16 : 10),
-          this.blueprint.door.y + (isAwakeningRoom ? 128 : 88),
+          this.blueprint.door.x - 10,
+          this.blueprint.door.y + 88,
           activeA,
           isAwakeningRoom ? 0xfbbf24 : 0x5eead4,
           isAwakeningRoom ? 778 : undefined
@@ -1146,8 +1162,8 @@ export class CoopObjectsView {
           this.conduitB,
           pB.x,
           pB.y + pB.height,
-          this.blueprint.door.x + (isAwakeningRoom ? 16 : -10),
-          this.blueprint.door.y + (isAwakeningRoom ? 128 : 132),
+          this.blueprint.door.x - 10,
+          this.blueprint.door.y + 132,
           activeB,
           isAwakeningRoom ? 0x38bdf8 : 0x5eead4,
           isAwakeningRoom ? 790 : undefined
@@ -1244,6 +1260,7 @@ export class CoopObjectsView {
         sw.body.enable = false;
         GameSoundEffects.playDoorOpen(sw.x, refX);
         const swTargets: Phaser.GameObjects.GameObject[] = [sw.wallRect, sw.detailGfx];
+        if (sw.artStoneOverlay) swTargets.push(sw.artStoneOverlay);
         if (sw.artOverlay) swTargets.push(sw.artOverlay);
         if (sw.kind === "gate") {
           this.scene.tweens.add({

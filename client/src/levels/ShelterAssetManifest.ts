@@ -49,6 +49,9 @@ export const SHELTER_ASSET_KEYS = {
   DECORATIONS: "shelter-decorations",
   LANDMARKS: "shelter-landmarks",
   FX_SHEET: "shelter-fx-sheet",
+  SHOP_EXTERIOR: "shelter-shop-exterior",
+  SHOP_INTERIOR: "shelter-shop-interior",
+  CORRUPTED_KIP: "shelter-corrupted-kip",
 } as const;
 
 /**
@@ -248,6 +251,42 @@ export const SHELTER_ASSET_MANIFEST: ShelterAssetEntry[] = [
       fx_wisp: { x: 1685, y: 825, w: 355, h: 545 },
       fx_splash: { x: 2180, y: 1070, w: 405, h: 230 },
     },
+  },
+  {
+    id: "shop_exterior",
+    key: SHELTER_ASSET_KEYS.SHOP_EXTERIOR,
+    filename: "shelter_shop_exterior.png",
+    url: "/assets/shelter/shelter_shop_exterior.png",
+    purpose: "Hand-painted Rootbound Curios merchant dwelling grown into living roots and mossy limestone",
+    textureType: "image",
+    dimensions: { width: 960, height: 654 },
+    hasAlpha: true,
+    intendedLayer: "landmarks",
+    usedInRooms: ["room_02"],
+  },
+  {
+    id: "shop_interior",
+    key: SHELTER_ASSET_KEYS.SHOP_INTERIOR,
+    filename: "shelter_shop_interior.png",
+    url: "/assets/shelter/shelter_shop_interior.png",
+    purpose: "Hand-painted subterranean Rootbound Curios shop interior hall with shelves, hearth, and merchant stall",
+    textureType: "image",
+    dimensions: { width: 1344, height: 756 },
+    hasAlpha: false,
+    intendedLayer: "background_chamber",
+    usedInRooms: ["room_02_shop"],
+  },
+  {
+    id: "corrupted_kip",
+    key: SHELTER_ASSET_KEYS.CORRUPTED_KIP,
+    filename: "shelter_corrupted_kip.png",
+    url: "/assets/shelter/shelter_corrupted_kip.png",
+    purpose: "Mysterious Veiled Stalker (The Corrupted Kip) standing in the Upper Shrine Alcove of room_02",
+    textureType: "image",
+    dimensions: { width: 256, height: 256 },
+    hasAlpha: true,
+    intendedLayer: "landmarks",
+    usedInRooms: ["room_02"],
   },
 ];
 

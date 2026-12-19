@@ -1442,7 +1442,7 @@ export class GameScene extends Phaser.Scene {
           const lines = bp.isShelter
             ? [
                 "Rest beside the Echo Nest below, little Kips. Its crystal remembers your warmth.",
-                "Hone your Echo Claw against the amber and cyan targets before venturing deeper.",
+                "Walk the Ancient Root Courtyard and cool cistern pools before venturing deeper.",
                 "High above on the eastern terrace lies Bramble's Curio Shop and two Resonance Crystals — though the lower passage remains open.",
               ]
             : [

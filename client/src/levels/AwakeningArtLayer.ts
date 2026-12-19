@@ -49,6 +49,7 @@ type SwayingVine = {
 
 type DynamicClimbVine = {
   gfx: Phaser.GameObjects.Graphics;
+  segments: Phaser.GameObjects.Image[];
   cx: number;
   topY: number;
   height: number;
@@ -56,6 +57,18 @@ type DynamicClimbVine = {
   speeds: number[];
   bendOffsets: number[];
   budOffsets: Array<{ t: number; side: number; hasBud: boolean }>;
+};
+
+type MistWisp = {
+  sprite: Phaser.GameObjects.Image;
+  baseX: number;
+  y: number;
+  startY: number;
+  endY: number;
+  vy: number;
+  phase: number;
+  speed: number;
+  maxAlpha: number;
 };
 
 type WaterDroplet = {
@@ -109,9 +122,24 @@ type WaterTracker = {
   wakeCooldownMs: number;
 };
 
-const WATER_FLOW_TEX_KEY = "awakening-waterfall-flow-v4";
+const BG_PANORAMIC_SEAMLESS_KEY = "awakening-bg-panoramic-seamless-v5";
+const CANOPY_FEATHERED_KEY = "awakening-canopy-feathered-v5";
+const CLIMB_ARCH_CLEAN_KEY = "awakening-climb-arch-clean-v7";
+const CLIMB_FORK_CLEAN_KEY = "awakening-climb-fork-clean-v6";
+const CLIMB_VINE_TOP_KEY = "awakening-climb-vine-top-v6";
+const CLIMB_VINE_MID_KEY = "awakening-climb-vine-mid-v6";
+const CLIMB_VINE_BOT_KEY = "awakening-climb-vine-bot-v6";
+const CLIMB_BRANCH_CLEAN_KEY = "awakening-climb-branch-clean-v6";
+const FG_ROOTS_LEFT_KEY = "awakening-fg-roots-left-v5";
+const FG_ROOTS_RIGHT_KEY = "awakening-fg-roots-right-v5";
+const WATER_FLOW_BACK_KEY = "awakening-waterfall-back-v5";
+const WATER_FLOW_CORE_KEY = "awakening-waterfall-core-v5";
+const WATER_FLOW_FOAM_KEY = "awakening-waterfall-foam-v5";
+const WATER_MOUTH_SHADOW_KEY = "awakening-waterfall-mouth-shadow-v5";
 const WATER_SHIMMER_TEX_KEY = "awakening-water-shimmer-v4";
 const WATER_CAUSTICS_TEX_KEY = "awakening-water-caustics-v2";
+const WATER_MIST_DRIFT_A_KEY = "awakening-water-mist-a-v6";
+const WATER_MIST_DRIFT_B_KEY = "awakening-water-mist-b-v6";
 const SUNBEAM_TEX_KEY = "awakening-sunbeam-v2";
 
 /**
@@ -144,11 +172,17 @@ export class AwakeningArtLayer {
   private waterSurfaceGfx: Phaser.GameObjects.Graphics | null = null;
   private waterShimmerTiles: Phaser.GameObjects.TileSprite | null = null;
   private waterCausticsTiles: Phaser.GameObjects.TileSprite | null = null;
+  private waterMistLayerA: Phaser.GameObjects.Image | null = null;
+  private waterMistLayerB: Phaser.GameObjects.Image | null = null;
+  private waterMistWisps: MistWisp[] = [];
   private waterfallBackVeil: Phaser.GameObjects.TileSprite | null = null;
   private waterfallMainStream: Phaser.GameObjects.TileSprite | null = null;
+  private waterfallLeftTendril: Phaser.GameObjects.TileSprite | null = null;
+  private waterfallRightTendril: Phaser.GameObjects.TileSprite | null = null;
   private waterfallWispStream: Phaser.GameObjects.TileSprite | null = null;
   private waterfallSideStream: Phaser.GameObjects.TileSprite | null = null;
   private waterfallMistPlumes: PulsingFx[] = [];
+  private waterfallSprayDrops: WaterDroplet[] = [];
 
   private readonly playerWaterTrackers: WaterTracker[] = [
     { wasInWater: false, lastX: 0, lastY: 0, wakeCooldownMs: 0 },
@@ -189,11 +223,17 @@ export class AwakeningArtLayer {
     this.butterflies.length = 0;
     this.waterMotes.length = 0;
     this.waterfallMistPlumes.length = 0;
+    this.waterfallSprayDrops.length = 0;
+    this.waterMistWisps.length = 0;
     this.waterSurfaceGfx = null;
     this.waterShimmerTiles = null;
     this.waterCausticsTiles = null;
+    this.waterMistLayerA = null;
+    this.waterMistLayerB = null;
     this.waterfallBackVeil = null;
     this.waterfallMainStream = null;
+    this.waterfallLeftTendril = null;
+    this.waterfallRightTendril = null;
     this.waterfallWispStream = null;
     this.waterfallSideStream = null;
     this.waterPool = null;
@@ -222,7 +262,7 @@ export class AwakeningArtLayer {
     this.ensureDerivedTextures();
     this.createLayeredEmeraldBackdrop(worldWidth, worldHeight);
     this.createSanctuaryMonolith(315, 764);
-    this.createRuinLandmarks(waterPool);
+    this.createRuinLandmarks();
     this.createUnderwaterRuinsAndPool(waterPool);
     this.createAnchoredOculusWaterfall();
     this.createDynamicVineShaftsAndSupports(climbZones);
@@ -242,10 +282,39 @@ export class AwakeningArtLayer {
     const dt = Math.min(deltaMs, 50) / 1000;
     this.animPhase += dt * 1.75;
 
-    if (this.waterfallBackVeil) this.waterfallBackVeil.tilePositionY -= 142 * dt;
-    if (this.waterfallMainStream) this.waterfallMainStream.tilePositionY -= 196 * dt;
-    if (this.waterfallWispStream) this.waterfallWispStream.tilePositionY -= 242 * dt;
-    if (this.waterfallSideStream) this.waterfallSideStream.tilePositionY -= 160 * dt;
+    if (this.waterfallBackVeil) {
+      this.waterfallBackVeil.tilePositionY -= 124 * dt;
+      this.waterfallBackVeil.tilePositionX = Math.sin(this.animPhase * 0.72) * 2.2;
+    }
+    if (this.waterfallMainStream) {
+      this.waterfallMainStream.tilePositionY -= 184 * dt;
+      this.waterfallMainStream.tilePositionX = Math.sin(this.animPhase * 0.95 + 1.1) * 1.8;
+    }
+    if (this.waterfallLeftTendril) {
+      this.waterfallLeftTendril.tilePositionY -= 162 * dt;
+      this.waterfallLeftTendril.tilePositionX = Math.cos(this.animPhase * 1.05) * 1.5;
+    }
+    if (this.waterfallRightTendril) {
+      this.waterfallRightTendril.tilePositionY -= 208 * dt;
+      this.waterfallRightTendril.tilePositionX = Math.sin(this.animPhase * 0.9 + 2.4) * 1.8;
+    }
+    if (this.waterfallWispStream) {
+      this.waterfallWispStream.tilePositionY -= 242 * dt;
+      this.waterfallWispStream.tilePositionX = Math.cos(this.animPhase * 1.15) * 2.4;
+    }
+    if (this.waterfallSideStream) {
+      this.waterfallSideStream.tilePositionY -= 154 * dt;
+    }
+    for (const sdrop of this.waterfallSprayDrops) {
+      sdrop.dot.y += sdrop.vy * dt;
+      sdrop.phase += dt * 3.1;
+      sdrop.dot.x = sdrop.x + Math.sin(sdrop.phase) * 3.4;
+      if (sdrop.dot.y >= sdrop.endY) {
+        sdrop.dot.y = sdrop.startY;
+      }
+      const p = (sdrop.dot.y - sdrop.startY) / Math.max(1, sdrop.endY - sdrop.startY);
+      sdrop.dot.setAlpha(p < 0.1 ? p * 5.2 : p > 0.88 ? (1 - p) * 4.4 : 0.52);
+    }
 
     if (this.waterShimmerTiles) {
       this.waterShimmerTiles.tilePositionX += 24 * dt;
@@ -254,6 +323,34 @@ export class AwakeningArtLayer {
     if (this.waterCausticsTiles) {
       this.waterCausticsTiles.tilePositionX -= 16 * dt;
       this.waterCausticsTiles.tilePositionY = Math.cos(this.animPhase * 0.65) * 4;
+    }
+
+    if (this.waterMistLayerA && this.waterPool) {
+      const span = Math.max(200, this.waterPool.width - 220);
+      const minX = this.waterPool.x + 110;
+      const t = (((this.animPhase * 12) % span) + span) % span;
+      this.waterMistLayerA.x = minX + t;
+      const edgeFade = Math.sin((t / span) * Math.PI);
+      this.waterMistLayerA.setAlpha(0.18 * edgeFade);
+    }
+    if (this.waterMistLayerB && this.waterPool) {
+      const span = Math.max(200, this.waterPool.width - 240);
+      const minX = this.waterPool.x + 120;
+      const t = (((-this.animPhase * 9 + span * 0.55) % span) + span) % span;
+      this.waterMistLayerB.x = minX + t;
+      const edgeFade = Math.sin((t / span) * Math.PI);
+      this.waterMistLayerB.setAlpha(0.14 * edgeFade);
+    }
+    for (const mw of this.waterMistWisps) {
+      mw.phase += dt * mw.speed;
+      mw.y += mw.vy * dt;
+      if (mw.y < mw.endY) {
+        mw.y = mw.startY;
+      }
+      const prog = (mw.startY - mw.y) / Math.max(1, mw.startY - mw.endY);
+      const env = Math.sin(prog * Math.PI);
+      mw.sprite.setPosition(mw.baseX + Math.sin(mw.phase) * 14, mw.y);
+      mw.sprite.setAlpha(mw.maxAlpha * env);
     }
 
     this.redrawAnimatedWaterSurface();
@@ -397,24 +494,24 @@ export class AwakeningArtLayer {
         pts.push({ x: nx, y: ny });
       }
 
-      // Draw primary woody/mossy vine stem with tapering thickness
+      // Draw muted woody-olive intertwining stem & soft shadow under painted vine segments
       for (let i = 0; i < segs; i++) {
         const p0 = pts[i];
         const p1 = pts[i + 1];
-        const thick = 7.5 - (i / segs) * 2.5;
-        g.lineStyle(thick + 2, 0x1a2e05, 0.85);
+        const thick = 6.2 - (i / segs) * 2.2;
+        g.lineStyle(thick + 2, 0x161f12, 0.72);
         g.lineBetween(p0.x, p0.y, p1.x, p1.y);
-        g.lineStyle(thick, 0x4d7c0f, 0.94);
+        g.lineStyle(thick, 0x3b4d2b, 0.88);
         g.lineBetween(p0.x, p0.y, p1.x, p1.y);
-        g.lineStyle(Math.max(1.8, thick * 0.36), 0xa3e635, 0.65);
+        g.lineStyle(Math.max(1.4, thick * 0.34), 0x627948, 0.56);
         g.lineBetween(p0.x - 1, p0.y, p1.x - 1, p1.y);
       }
 
-      // Secondary twisting fine tendril intertwining organically around main vine
-      g.lineStyle(2.2, 0x65a30d, 0.88);
+      // Subtle organic winding woody tendrils around main stem
+      g.lineStyle(1.7, 0x4b6236, 0.76);
       g.beginPath();
       for (let i = 0; i <= segs; i++) {
-        const twist = Math.sin(i * 1.35 + dv.phases[0] * 0.4) * (9 - (i / segs) * 3);
+        const twist = Math.sin(i * 1.45 + dv.phases[0] * 0.35) * (8 - (i / segs) * 2.6);
         const tx = pts[i].x + twist;
         const ty = pts[i].y;
         if (i === 0) g.moveTo(tx, ty);
@@ -422,22 +519,38 @@ export class AwakeningArtLayer {
       }
       g.strokePath();
 
-      // Natural leaf clusters & subtle turquoise dew-buds along vine nodes
+      // Update painted `climb_vine_twisted` rigged segments to follow the curve & weight deflection
+      const segCount = dv.segments.length;
+      if (segCount > 0) {
+        const step = Math.max(1, Math.floor(segs / segCount));
+        for (let sIdx = 0; sIdx < segCount; sIdx++) {
+          const i0 = Math.min(segs - 1, sIdx * step);
+          const i1 = Math.min(segs, (sIdx + 1) * step);
+          const a = pts[i0];
+          const b = pts[i1];
+          const segImg = dv.segments[sIdx];
+          segImg.setPosition((a.x + b.x) * 0.5, a.y);
+          const angleDeg = Phaser.Math.RadToDeg(Math.atan2(-(b.x - a.x), Math.max(1, b.y - a.y)));
+          segImg.setAngle(angleDeg * 0.85);
+        }
+      }
+
+      // Muted sage & olive natural leaf clusters + small organic buds along vine nodes
       for (let k = 0; k < dv.budOffsets.length; k++) {
         const b = dv.budOffsets[k];
         const idx = Math.min(segs - 1, Math.max(1, Math.round(b.t * segs)));
         const p = pts[idx];
         const lx = p.x + b.side * 9;
         const ly = p.y + 3;
-        g.fillStyle(0x284b14, 0.96);
-        g.fillEllipse(lx, ly, 16, 7.5);
-        g.fillStyle(0x4d7c0f, 0.9);
-        g.fillEllipse(lx - b.side * 1.2, ly - 0.8, 11.5, 4.8);
-        g.fillStyle(0x84cc16, 0.72);
-        g.fillEllipse(lx - b.side * 2, ly - 1.4, 6.5, 2.6);
+        g.fillStyle(0x213018, 0.9);
+        g.fillEllipse(lx, ly, 14, 6.5);
+        g.fillStyle(0x3f5730, 0.88);
+        g.fillEllipse(lx - b.side * 1.1, ly - 0.7, 10.5, 4.4);
+        g.fillStyle(0x637d4a, 0.72);
+        g.fillEllipse(lx - b.side * 1.8, ly - 1.2, 6, 2.5);
         if (b.hasBud) {
-          g.fillStyle(k % 2 === 0 ? 0x67e8f9 : 0xfef08a, 0.86);
-          g.fillCircle(lx + b.side * 5.5, ly - 2, 2.6);
+          g.fillStyle(0x7c9860, 0.75);
+          g.fillCircle(lx + b.side * 5, ly - 1.5, 2.2);
         }
       }
     }
@@ -565,63 +678,319 @@ export class AwakeningArtLayer {
     }
 
     if (
-      !this.scene.textures.exists(WATER_FLOW_TEX_KEY) &&
-      this.scene.textures.exists(SHELTER_ASSET_KEYS.FX_SHEET)
+      !this.scene.textures.exists(BG_PANORAMIC_SEAMLESS_KEY) &&
+      this.scene.textures.exists(AWAKENING_ASSET_KEYS.BG_PANORAMIC)
     ) {
-      const fxTex = this.scene.textures.get(SHELTER_ASSET_KEYS.FX_SHEET);
-      const fxSrc = fxTex.getSourceImage() as HTMLImageElement | HTMLCanvasElement | undefined;
-      const streamFrame = this.frameLookup.get(`${SHELTER_ASSET_KEYS.FX_SHEET}:fx_water_stream`);
-      if (fxSrc && streamFrame) {
-        const w = 168;
-        const h = 256;
+      const bgTex = this.scene.textures.get(AWAKENING_ASSET_KEYS.BG_PANORAMIC);
+      const bgSrc = bgTex.getSourceImage() as HTMLImageElement | HTMLCanvasElement | undefined;
+      if (bgSrc) {
+        // Mirror-crossfade two panels (3816px period) so there is zero horizontal tiling seam
+        const srcW = 2048;
+        const srcH = 1024;
+        const overlap = 280;
+        const spanW = srcW * 2 - overlap * 2; // 3536
         const canvas = document.createElement("canvas");
-        canvas.width = w;
-        canvas.height = h;
+        canvas.width = spanW;
+        canvas.height = srcH;
         const ctx = canvas.getContext("2d");
         if (ctx) {
-          const mistGrad = ctx.createLinearGradient(0, 0, w, 0);
-          mistGrad.addColorStop(0, "rgba(45, 212, 191, 0)");
-          mistGrad.addColorStop(0.28, "rgba(103, 232, 249, 0.22)");
-          mistGrad.addColorStop(0.5, "rgba(207, 250, 254, 0.34)");
-          mistGrad.addColorStop(0.72, "rgba(103, 232, 249, 0.22)");
-          mistGrad.addColorStop(1, "rgba(45, 212, 191, 0)");
-          ctx.fillStyle = mistGrad;
-          ctx.fillRect(0, 0, w, h);
+          ctx.drawImage(bgSrc, 0, 0, srcW, srcH, 0, 0, srcW, srcH);
 
-          const ribbons = [
-            { dx: 18, dw: 38, dy: 24, dh: 196, alpha: 0.65 },
-            { dx: 54, dw: 44, dy: 118, dh: 210, alpha: 0.78 },
-            { dx: 80, dw: 36, dy: 0, dh: 185, alpha: 0.68 },
-            { dx: 108, dw: 38, dy: 72, dh: 205, alpha: 0.58 },
-          ];
-          for (const rb of ribbons) {
-            ctx.globalAlpha = rb.alpha;
-            for (const offsetY of [-h, 0, h]) {
-              ctx.drawImage(
-                fxSrc,
-                streamFrame.x,
-                streamFrame.y,
-                streamFrame.w,
-                streamFrame.h,
-                rb.dx,
-                rb.dy + offsetY,
-                rb.dw,
-                rb.dh
-              );
-            }
+          // Mirrored right half with soft feathered overlap onto left panel's right edge & wrap edge
+          const mirror = document.createElement("canvas");
+          mirror.width = srcW;
+          mirror.height = srcH;
+          const mctx = mirror.getContext("2d");
+          if (mctx) {
+            mctx.translate(srcW, 0);
+            mctx.scale(-1, 1);
+            mctx.drawImage(bgSrc, 0, 0, srcW, srcH, 0, 0, srcW, srcH);
+            mctx.setTransform(1, 0, 0, 1, 0, 0);
+            mctx.globalCompositeOperation = "destination-in";
+            const mask = mctx.createLinearGradient(0, 0, srcW, 0);
+            mask.addColorStop(0, "rgba(0,0,0,0)");
+            mask.addColorStop(overlap / srcW, "rgba(0,0,0,1)");
+            mask.addColorStop(1 - overlap / srcW, "rgba(0,0,0,1)");
+            mask.addColorStop(1, "rgba(0,0,0,0)");
+            mctx.fillStyle = mask;
+            mctx.fillRect(0, 0, srcW, srcH);
+            ctx.drawImage(mirror, srcW - overlap, 0);
           }
-          ctx.globalAlpha = 1;
-          ctx.globalCompositeOperation = "destination-in";
-          const maskGrad = ctx.createLinearGradient(0, 0, w, 0);
-          maskGrad.addColorStop(0, "rgba(0,0,0,0)");
-          maskGrad.addColorStop(0.18, "rgba(0,0,0,0.82)");
-          maskGrad.addColorStop(0.5, "rgba(0,0,0,1)");
-          maskGrad.addColorStop(0.82, "rgba(0,0,0,0.82)");
-          maskGrad.addColorStop(1, "rgba(0,0,0,0)");
-          ctx.fillStyle = maskGrad;
-          ctx.fillRect(0, 0, w, h);
-          this.scene.textures.addCanvas(WATER_FLOW_TEX_KEY, canvas);
+
+          // Re-blend wrap seam cleanly at x = 0 so TileSprite wraps seamlessly
+          const leftPatch = document.createElement("canvas");
+          leftPatch.width = overlap;
+          leftPatch.height = srcH;
+          const lctx = leftPatch.getContext("2d");
+          if (lctx) {
+            lctx.drawImage(bgSrc, 0, 0, overlap, srcH, 0, 0, overlap, srcH);
+            lctx.globalCompositeOperation = "destination-in";
+            const lmask = lctx.createLinearGradient(0, 0, overlap, 0);
+            lmask.addColorStop(0, "rgba(0,0,0,1)");
+            lmask.addColorStop(1, "rgba(0,0,0,0)");
+            lctx.fillStyle = lmask;
+            lctx.fillRect(0, 0, overlap, srcH);
+            ctx.drawImage(leftPatch, spanW - overlap, 0);
+          }
+          this.scene.textures.addCanvas(BG_PANORAMIC_SEAMLESS_KEY, canvas);
         }
+      }
+    }
+
+    if (
+      !this.scene.textures.exists(CANOPY_FEATHERED_KEY) &&
+      this.scene.textures.exists(AWAKENING_ASSET_KEYS.TEMPLE_PACK)
+    ) {
+      const tpTex = this.scene.textures.get(AWAKENING_ASSET_KEYS.TEMPLE_PACK);
+      const tpSrc = tpTex.getSourceImage() as HTMLImageElement | HTMLCanvasElement | undefined;
+      if (tpSrc) {
+        const cw = 620;
+        const ch = 440;
+        const canvas = document.createElement("canvas");
+        canvas.width = cw;
+        canvas.height = ch;
+        const ctx = canvas.getContext("2d");
+        if (ctx) {
+          ctx.drawImage(tpSrc, 0, 0, cw, ch, 0, 0, cw, ch);
+          ctx.globalCompositeOperation = "destination-in";
+          const hFade = ctx.createLinearGradient(0, 0, cw, 0);
+          hFade.addColorStop(0, "rgba(0,0,0,0)");
+          hFade.addColorStop(0.18, "rgba(0,0,0,0.92)");
+          hFade.addColorStop(0.5, "rgba(0,0,0,1)");
+          hFade.addColorStop(0.82, "rgba(0,0,0,0.92)");
+          hFade.addColorStop(1, "rgba(0,0,0,0)");
+          ctx.fillStyle = hFade;
+          ctx.fillRect(0, 0, cw, ch);
+          this.scene.textures.addCanvas(CANOPY_FEATHERED_KEY, canvas);
+        }
+      }
+    }
+
+    if (this.scene.textures.exists(SHELTER_ASSET_KEYS.CLIMB_ROOTS)) {
+      const crTex = this.scene.textures.get(SHELTER_ASSET_KEYS.CLIMB_ROOTS);
+      const crSrc = crTex.getSourceImage() as HTMLImageElement | HTMLCanvasElement | undefined;
+      const buildCleanClimbFrame = (
+        outKey: string,
+        frameName: string,
+        padLeft: number,
+        padRight: number,
+        padTop: number,
+        padBottom: number,
+        lumCutoff = 28
+      ) => {
+        if (!crSrc || this.scene.textures.exists(outKey)) return;
+        const spec = this.frameLookup.get(`${SHELTER_ASSET_KEYS.CLIMB_ROOTS}:${frameName}`);
+        if (!spec) return;
+        const canvas = document.createElement("canvas");
+        canvas.width = spec.w;
+        canvas.height = spec.h;
+        const ctx = canvas.getContext("2d");
+        if (!ctx) return;
+        ctx.drawImage(crSrc, spec.x, spec.y, spec.w, spec.h, 0, 0, spec.w, spec.h);
+        // Scrub dark bounding-box haze/vignette and feather clipped frame boundaries smoothly
+        const imgData = ctx.getImageData(0, 0, spec.w, spec.h);
+        const d = imgData.data;
+        const ramp = 20;
+        for (let i = 0; i < d.length; i += 4) {
+          if (d[i + 3] === 0) continue;
+          const lum = Math.max(d[i], d[i + 1], d[i + 2]);
+          if (lum < lumCutoff) {
+            d[i + 3] = 0;
+          } else if (lum < lumCutoff + ramp && d[i + 3] < 248) {
+            d[i + 3] = Math.round(d[i + 3] * ((lum - lumCutoff) / ramp));
+          }
+        }
+        ctx.putImageData(imgData, 0, 0);
+
+        ctx.globalCompositeOperation = "destination-in";
+        const hMask = ctx.createLinearGradient(0, 0, spec.w, 0);
+        hMask.addColorStop(0, "rgba(0,0,0,0)");
+        hMask.addColorStop(padLeft, "rgba(0,0,0,1)");
+        hMask.addColorStop(1 - padRight, "rgba(0,0,0,1)");
+        hMask.addColorStop(1, "rgba(0,0,0,0)");
+        ctx.fillStyle = hMask;
+        ctx.fillRect(0, 0, spec.w, spec.h);
+
+        const vMask = ctx.createLinearGradient(0, 0, 0, spec.h);
+        vMask.addColorStop(0, "rgba(0,0,0,0)");
+        vMask.addColorStop(padTop, "rgba(0,0,0,1)");
+        vMask.addColorStop(1 - padBottom, "rgba(0,0,0,1)");
+        vMask.addColorStop(1, "rgba(0,0,0,0)");
+        ctx.fillStyle = vMask;
+        ctx.fillRect(0, 0, spec.w, spec.h);
+        this.scene.textures.addCanvas(outKey, canvas);
+      };
+
+      buildCleanClimbFrame(CLIMB_ARCH_CLEAN_KEY, "climb_arch_root", 0.22, 0.13, 0.18, 0.08, 30);
+      buildCleanClimbFrame(CLIMB_FORK_CLEAN_KEY, "climb_fork_trunk", 0.16, 0.16, 0.14, 0.06, 28);
+    }
+
+    if (
+      !this.scene.textures.exists(FG_ROOTS_LEFT_KEY) &&
+      this.scene.textures.exists(SHELTER_ASSET_KEYS.FG_ROOTS)
+    ) {
+      const fgTex = this.scene.textures.get(SHELTER_ASSET_KEYS.FG_ROOTS);
+      const fgSrc = fgTex.getSourceImage() as HTMLImageElement | HTMLCanvasElement | undefined;
+      if (fgSrc) {
+        const buildSpur = (key: string, sx: number, sw: number, sh: number, fadeRight: boolean) => {
+          const c = document.createElement("canvas");
+          c.width = sw;
+          c.height = sh;
+          const ctx = c.getContext("2d");
+          if (!ctx) return;
+          ctx.drawImage(fgSrc, sx, 0, sw, sh, 0, 0, sw, sh);
+          ctx.globalCompositeOperation = "destination-in";
+          const g = ctx.createLinearGradient(0, 0, sw, 0);
+          if (fadeRight) {
+            g.addColorStop(0, "rgba(0,0,0,0)");
+            g.addColorStop(0.14, "rgba(0,0,0,1)");
+            g.addColorStop(0.76, "rgba(0,0,0,1)");
+            g.addColorStop(1, "rgba(0,0,0,0)");
+          } else {
+            g.addColorStop(0, "rgba(0,0,0,0)");
+            g.addColorStop(0.24, "rgba(0,0,0,1)");
+            g.addColorStop(0.86, "rgba(0,0,0,1)");
+            g.addColorStop(1, "rgba(0,0,0,0)");
+          }
+          ctx.fillStyle = g;
+          ctx.fillRect(0, 0, sw, sh);
+          const vg = ctx.createLinearGradient(0, 0, 0, sh);
+          vg.addColorStop(0, "rgba(0,0,0,1)");
+          vg.addColorStop(0.82, "rgba(0,0,0,1)");
+          vg.addColorStop(1, "rgba(0,0,0,0)");
+          ctx.fillStyle = vg;
+          ctx.fillRect(0, 0, sw, sh);
+          this.scene.textures.addCanvas(key, c);
+        };
+        buildSpur(FG_ROOTS_LEFT_KEY, 0, 1020, 620, true);
+        buildSpur(FG_ROOTS_RIGHT_KEY, 2041, 1020, 620, false);
+      }
+    }
+
+    if (!this.scene.textures.exists(WATER_MOUTH_SHADOW_KEY)) {
+      const w = 160;
+      const h = 240;
+      const canvas = document.createElement("canvas");
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext("2d");
+      if (ctx) {
+        const g = ctx.createRadialGradient(w * 0.5, h * 0.36, 12, w * 0.5, h * 0.45, w * 0.48);
+        g.addColorStop(0, "rgba(4, 12, 13, 0.94)");
+        g.addColorStop(0.55, "rgba(7, 19, 20, 0.72)");
+        g.addColorStop(0.84, "rgba(10, 26, 25, 0.25)");
+        g.addColorStop(1, "rgba(10, 26, 25, 0)");
+        ctx.fillStyle = g;
+        ctx.fillRect(0, 0, w, h);
+        this.scene.textures.addCanvas(WATER_MOUTH_SHADOW_KEY, canvas);
+      }
+    }
+
+    if (!this.scene.textures.exists(WATER_FLOW_BACK_KEY)) {
+      const w = 176;
+      const h = 640;
+      const canvas = document.createElement("canvas");
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext("2d");
+      if (ctx) {
+        for (let y = 0; y < h; y += 2) {
+          const t = (y / h) * Math.PI * 2;
+          const leftEdge = 22 + Math.sin(t * 2 + 0.4) * 8 + Math.cos(t * 5) * 3.5;
+          const rightEdge = w - 22 + Math.cos(t * 2 + 1.1) * 8 + Math.sin(t * 4) * 3.5;
+          const g = ctx.createLinearGradient(leftEdge, 0, rightEdge, 0);
+          g.addColorStop(0, "rgba(18, 72, 82, 0)");
+          g.addColorStop(0.2, "rgba(28, 98, 108, 0.32)");
+          g.addColorStop(0.5, "rgba(54, 148, 154, 0.44)");
+          g.addColorStop(0.8, "rgba(28, 98, 108, 0.32)");
+          g.addColorStop(1, "rgba(18, 72, 82, 0)");
+          ctx.fillStyle = g;
+          ctx.fillRect(leftEdge, y, rightEdge - leftEdge, 2.5);
+        }
+        this.scene.textures.addCanvas(WATER_FLOW_BACK_KEY, canvas);
+      }
+    }
+
+    if (!this.scene.textures.exists(WATER_FLOW_CORE_KEY)) {
+      const w = 136;
+      const h = 512;
+      const canvas = document.createElement("canvas");
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext("2d");
+      if (ctx) {
+        const streams = [
+          { cx: 34, amp: 5.5, freq: 2, phase: 0.2, width: 13, color: "66, 160, 168", alpha: 0.52 },
+          { cx: 58, amp: 6.5, freq: 3, phase: 1.5, width: 19, color: "108, 198, 202", alpha: 0.58 },
+          { cx: 78, amp: 5.2, freq: 2, phase: 2.7, width: 17, color: "136, 214, 216", alpha: 0.52 },
+          { cx: 99, amp: 4.8, freq: 3, phase: 4.1, width: 11, color: "66, 160, 168", alpha: 0.42 },
+        ];
+        for (const s of streams) {
+          for (let y = 0; y < h; y += 2) {
+            const t = (y / h) * Math.PI * 2;
+            const waveX = s.cx + Math.sin(t * s.freq + s.phase) * s.amp;
+            const halfW = (s.width * (0.72 + 0.28 * Math.sin(t * 4 + s.phase))) / 2;
+            const modA = s.alpha * (0.68 + 0.32 * Math.cos(t * 3 + s.phase));
+            const g = ctx.createLinearGradient(waveX - halfW, 0, waveX + halfW, 0);
+            g.addColorStop(0, `rgba(${s.color}, 0)`);
+            g.addColorStop(0.32, `rgba(${s.color}, ${(modA * 0.72).toFixed(2)})`);
+            g.addColorStop(0.5, `rgba(${s.color}, ${modA.toFixed(2)})`);
+            g.addColorStop(0.68, `rgba(${s.color}, ${(modA * 0.72).toFixed(2)})`);
+            g.addColorStop(1, `rgba(${s.color}, 0)`);
+            ctx.fillStyle = g;
+            ctx.fillRect(waveX - halfW, y, halfW * 2, 2.5);
+          }
+        }
+        this.scene.textures.addCanvas(WATER_FLOW_CORE_KEY, canvas);
+      }
+    }
+
+    if (!this.scene.textures.exists(WATER_FLOW_FOAM_KEY)) {
+      const w = 120;
+      const h = 680;
+      const canvas = document.createElement("canvas");
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext("2d");
+      if (ctx) {
+        const strokes = [
+          { x: 30, y: 18, len: 74, w: 2.0, alpha: 0.36 },
+          { x: 54, y: 8, len: 118, w: 2.8, alpha: 0.48 },
+          { x: 68, y: 92, len: 92, w: 2.2, alpha: 0.42 },
+          { x: 42, y: 176, len: 98, w: 2.4, alpha: 0.44 },
+          { x: 82, y: 214, len: 78, w: 1.9, alpha: 0.34 },
+          { x: 58, y: 288, len: 112, w: 2.8, alpha: 0.48 },
+          { x: 36, y: 362, len: 86, w: 2.0, alpha: 0.38 },
+          { x: 72, y: 424, len: 96, w: 2.3, alpha: 0.42 },
+          { x: 49, y: 504, len: 88, w: 2.2, alpha: 0.4 },
+          { x: 64, y: 582, len: 84, w: 2.4, alpha: 0.42 },
+        ];
+        ctx.lineCap = "round";
+        for (const st of strokes) {
+          for (const oy of [-h, 0, h]) {
+            const y0 = st.y + oy;
+            const y1 = y0 + st.len;
+            const g = ctx.createLinearGradient(0, y0, 0, y1);
+            g.addColorStop(0, "rgba(218, 245, 244, 0)");
+            g.addColorStop(0.24, `rgba(218, 245, 244, ${st.alpha})`);
+            g.addColorStop(0.76, `rgba(176, 232, 232, ${st.alpha * 0.8})`);
+            g.addColorStop(1, "rgba(176, 232, 232, 0)");
+            ctx.strokeStyle = g;
+            ctx.lineWidth = st.w;
+            ctx.beginPath();
+            ctx.moveTo(st.x, y0);
+            ctx.bezierCurveTo(
+              st.x - 4.5,
+              y0 + st.len * 0.35,
+              st.x + 4.5,
+              y0 + st.len * 0.68,
+              st.x - 1,
+              y1
+            );
+            ctx.stroke();
+          }
+        }
+        this.scene.textures.addCanvas(WATER_FLOW_FOAM_KEY, canvas);
       }
     }
 
@@ -713,6 +1082,101 @@ export class AwakeningArtLayer {
         this.scene.textures.addCanvas(SUNBEAM_TEX_KEY, canvas);
       }
     }
+
+    if (
+      !this.scene.textures.exists(CLIMB_VINE_MID_KEY) &&
+      this.scene.textures.exists(SHELTER_ASSET_KEYS.CLIMB_ROOTS)
+    ) {
+      const crTex = this.scene.textures.get(SHELTER_ASSET_KEYS.CLIMB_ROOTS);
+      const crSrc = crTex.getSourceImage() as HTMLImageElement | HTMLCanvasElement | undefined;
+      const vineSpec = this.frameLookup.get(`${SHELTER_ASSET_KEYS.CLIMB_ROOTS}:climb_vine_twisted`);
+      const branchSpec = this.frameLookup.get(`${SHELTER_ASSET_KEYS.CLIMB_ROOTS}:climb_branch_horiz`);
+      if (crSrc && vineSpec) {
+        const makeVineSlice = (key: string, syFrac: number, shFrac: number, topFade: number, botFade: number) => {
+          const sy = Math.round(vineSpec.y + vineSpec.h * syFrac);
+          const sh = Math.round(vineSpec.h * shFrac);
+          const c = document.createElement("canvas");
+          c.width = vineSpec.w;
+          c.height = sh;
+          const ctx = c.getContext("2d");
+          if (!ctx) return;
+          ctx.drawImage(crSrc, vineSpec.x, sy, vineSpec.w, sh, 0, 0, vineSpec.w, sh);
+          ctx.globalCompositeOperation = "destination-in";
+          const vg = ctx.createLinearGradient(0, 0, 0, sh);
+          vg.addColorStop(0, topFade > 0 ? "rgba(0,0,0,0)" : "rgba(0,0,0,1)");
+          if (topFade > 0) vg.addColorStop(topFade, "rgba(0,0,0,1)");
+          if (botFade < 1) vg.addColorStop(botFade, "rgba(0,0,0,1)");
+          vg.addColorStop(1, botFade < 1 ? "rgba(0,0,0,0)" : "rgba(0,0,0,1)");
+          ctx.fillStyle = vg;
+          ctx.fillRect(0, 0, vineSpec.w, sh);
+          this.scene.textures.addCanvas(key, c);
+        };
+        makeVineSlice(CLIMB_VINE_TOP_KEY, 0.0, 0.44, 0.06, 0.8);
+        makeVineSlice(CLIMB_VINE_MID_KEY, 0.25, 0.48, 0.2, 0.8);
+        makeVineSlice(CLIMB_VINE_BOT_KEY, 0.54, 0.46, 0.2, 0.94);
+      }
+      if (crSrc && branchSpec) {
+        const c = document.createElement("canvas");
+        c.width = branchSpec.w;
+        c.height = branchSpec.h;
+        const ctx = c.getContext("2d");
+        if (ctx) {
+          ctx.drawImage(crSrc, branchSpec.x, branchSpec.y, branchSpec.w, branchSpec.h, 0, 0, branchSpec.w, branchSpec.h);
+          ctx.globalCompositeOperation = "destination-in";
+          const hg = ctx.createLinearGradient(0, 0, branchSpec.w, 0);
+          hg.addColorStop(0, "rgba(0,0,0,0)");
+          hg.addColorStop(0.14, "rgba(0,0,0,1)");
+          hg.addColorStop(0.86, "rgba(0,0,0,1)");
+          hg.addColorStop(1, "rgba(0,0,0,0)");
+          ctx.fillStyle = hg;
+          ctx.fillRect(0, 0, branchSpec.w, branchSpec.h);
+          this.scene.textures.addCanvas(CLIMB_BRANCH_CLEAN_KEY, c);
+        }
+      }
+    }
+
+    if (!this.scene.textures.exists(WATER_MIST_DRIFT_A_KEY)) {
+      const makeMistRibbon = (key: string, w: number, h: number, puffs: Array<[number, number, number, number, number]>) => {
+        const c = document.createElement("canvas");
+        c.width = w;
+        c.height = h;
+        const ctx = c.getContext("2d");
+        if (!ctx) return;
+        for (const [cx, cy, rx, ry, a] of puffs) {
+          ctx.save();
+          ctx.translate(cx, cy);
+          ctx.scale(1, ry / rx);
+          const g = ctx.createRadialGradient(0, 0, rx * 0.1, 0, 0, rx);
+          g.addColorStop(0, `rgba(176, 232, 230, ${a})`);
+          g.addColorStop(0.55, `rgba(128, 204, 204, ${(a * 0.52).toFixed(2)})`);
+          g.addColorStop(1, "rgba(128, 204, 204, 0)");
+          ctx.fillStyle = g;
+          ctx.beginPath();
+          ctx.arc(0, 0, rx, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        }
+        ctx.globalCompositeOperation = "destination-in";
+        const hg = ctx.createLinearGradient(0, 0, w, 0);
+        hg.addColorStop(0, "rgba(0,0,0,0)");
+        hg.addColorStop(0.22, "rgba(0,0,0,1)");
+        hg.addColorStop(0.78, "rgba(0,0,0,1)");
+        hg.addColorStop(1, "rgba(0,0,0,0)");
+        ctx.fillStyle = hg;
+        ctx.fillRect(0, 0, w, h);
+        this.scene.textures.addCanvas(key, c);
+      };
+      makeMistRibbon(WATER_MIST_DRIFT_A_KEY, 480, 96, [
+        [140, 56, 110, 32, 0.55],
+        [245, 48, 125, 36, 0.68],
+        [345, 58, 105, 30, 0.5],
+      ]);
+      makeMistRibbon(WATER_MIST_DRIFT_B_KEY, 380, 84, [
+        [115, 46, 95, 28, 0.52],
+        [200, 42, 110, 32, 0.62],
+        [280, 48, 88, 26, 0.45],
+      ]);
+    }
   }
 
   /**
@@ -725,10 +1189,13 @@ export class AwakeningArtLayer {
         .setDepth(-30)
     );
 
-      if (this.scene.textures.exists(AWAKENING_ASSET_KEYS.BG_PANORAMIC)) {
+      const bgKey = this.scene.textures.exists(BG_PANORAMIC_SEAMLESS_KEY)
+        ? BG_PANORAMIC_SEAMLESS_KEY
+        : AWAKENING_ASSET_KEYS.BG_PANORAMIC;
+      if (this.scene.textures.exists(bgKey)) {
         this.trackObj(
           this.scene.add
-            .tileSprite(0, -10, worldWidth, 940, AWAKENING_ASSET_KEYS.BG_PANORAMIC)
+            .tileSprite(0, -10, worldWidth, 940, bgKey)
             .setOrigin(0, 0)
             .setTileScale(0.92, 0.92)
             .setScrollFactor(0.28, 0.35)
@@ -759,12 +1226,7 @@ export class AwakeningArtLayer {
     }
   }
 
-  private createRuinLandmarks(waterPool: {
-    x: number;
-    y: number;
-    width: number;
-    height: number;
-  }): void {
+  private createRuinLandmarks(): void {
     const hasLandmarks = this.scene.textures.exists(SHELTER_ASSET_KEYS.LANDMARKS);
     if (!hasLandmarks) {
       return;
@@ -782,19 +1244,6 @@ export class AwakeningArtLayer {
 
     // Abandoned guardian statue overlooking the Echo Nest (`x = 1695, y = 764`)
     this.placeBottomLandmark(SHELTER_ASSET_KEYS.LANDMARKS, "lm_knight_statue", 1695, 764, 174, 174, 0.85, 0.92, 0xc2d1c4);
-
-    // Broken stone arch bridge spanning eastern pool bank (`x = 1385, y = 764`)
-    this.placeBottomLandmark(
-      SHELTER_ASSET_KEYS.LANDMARKS,
-      "lm_stone_bridge",
-      waterPool.x + waterPool.width - 75,
-      766,
-      244,
-      154,
-      0.62,
-      0.86,
-      0xc6d6ca
-    );
 
     // Vaulted stone arch framing the upper North Shaft, resting squarely on 1585..1730 platform
     this.placeBottomLandmark(SHELTER_ASSET_KEYS.LANDMARKS, "lm_sacred_arch", 1656, 513, 134, 148, 0.65, 0.86, 0xa8c2b6);
@@ -931,6 +1380,59 @@ export class AwakeningArtLayer {
         baseAlpha: 0.5,
       });
     }
+
+    // Soft cool drifting waterfall mist sheets & upward wisps skimming the water surface (Task 4)
+    if (this.scene.textures.exists(WATER_MIST_DRIFT_A_KEY)) {
+      this.waterMistLayerA = this.trackObj(
+        this.scene.add
+          .image(x0 + 240, surfaceY - 14, WATER_MIST_DRIFT_A_KEY)
+          .setOrigin(0.5, 0.5)
+          .setDisplaySize(460, 86)
+          .setAlpha(0.16)
+          .setDepth(4.72)
+      );
+    }
+    if (this.scene.textures.exists(WATER_MIST_DRIFT_B_KEY)) {
+      this.waterMistLayerB = this.trackObj(
+        this.scene.add
+          .image(x0 + w - 260, surfaceY - 24, WATER_MIST_DRIFT_B_KEY)
+          .setOrigin(0.5, 0.5)
+          .setDisplaySize(380, 74)
+          .setAlpha(0.12)
+          .setDepth(4.74)
+      );
+
+      const wispBases = [
+        { x: 785, startY: surfaceY - 4, endY: surfaceY - 72, vy: -9.5, maxA: 0.1 },
+        { x: 865, startY: surfaceY - 2, endY: surfaceY - 82, vy: -11.5, maxA: 0.12 },
+        { x: 935, startY: surfaceY - 4, endY: surfaceY - 86, vy: -12, maxA: 0.12 },
+        { x: 1025, startY: surfaceY - 4, endY: surfaceY - 74, vy: -10, maxA: 0.1 },
+        { x: 1135, startY: surfaceY - 2, endY: surfaceY - 68, vy: -9, maxA: 0.09 },
+      ];
+      for (let i = 0; i < wispBases.length; i += 1) {
+        const wb = wispBases[i];
+        const y0 = wb.startY - ((i * 22) % 48);
+        const spr = this.trackObj(
+          this.scene.add
+            .image(wb.x, y0, WATER_MIST_DRIFT_B_KEY)
+            .setOrigin(0.5, 0.5)
+            .setDisplaySize(135, 42)
+            .setAlpha(0.06)
+            .setDepth(4.76)
+        );
+        this.waterMistWisps.push({
+          sprite: spr,
+          baseX: wb.x,
+          y: y0,
+          startY: wb.startY,
+          endY: wb.endY,
+          vy: wb.vy,
+          phase: i * 1.3,
+          speed: 0.9 + (i % 2) * 0.25,
+          maxAlpha: wb.maxA,
+        });
+      }
+    }
   }
 
   private redrawAnimatedWaterSurface(): void {
@@ -986,92 +1488,209 @@ export class AwakeningArtLayer {
   }
 
   /**
-   * Circular mossy stone waterfall oculus anchored directly inside overarching ceiling tree roots
-   * (`x = 898`), pouring multi-layer turquoise cascades cleanly into pool ripples.
+   * High cavern rock-and-root waterfall gorge (`x = 898`) whose origin is tucked high inside
+   * the upper ceiling fissure (`y ~ 54`), partially obscured behind ceiling roots & foliage so
+   * the cascade appears to flow from an unseen elevated subterranean source into the pool.
    */
   private createAnchoredOculusWaterfall(): void {
     const fallX = 898;
-    const topY = 338;
+    const sourceY = 58;
     const poolTopY = this.waterSurfaceY + 4;
-    const fallH = poolTopY - topY;
+    const fallH = poolTopY - sourceY;
 
-    // Stone aqueduct pier & twisted root arch cradling the circular waterfall oculus clearly inside normal camera view
-    if (this.scene.textures.exists(AWAKENING_ASSET_KEYS.TEMPLE_PACK)) {
-      this.placeBottomLandmark(
-        AWAKENING_ASSET_KEYS.TEMPLE_PACK,
-        "awk_fluted_pillar",
-        fallX,
-        365,
-        132,
-        345,
-        2.12,
-        0.72,
-        0x5a736e
-      );
-    }
-
-    if (this.scene.textures.exists(SHELTER_ASSET_KEYS.CLIMB_ROOTS)) {
+    // 1. High mossy root-and-rock cavern cleft tucked cleanly into the ceiling canopy (zero flat polygons)
+    if (this.scene.textures.exists(WATER_MOUTH_SHADOW_KEY)) {
       this.trackObj(
         this.scene.add
-          .image(fallX, 275, SHELTER_ASSET_KEYS.CLIMB_ROOTS, "climb_arch_root")
+          .image(fallX, 82, WATER_MOUTH_SHADOW_KEY)
           .setOrigin(0.5, 0.5)
-          .setDisplaySize(280, 200)
-          .setTint(0x7c8f83)
-          .setAlpha(0.92)
-          .setDepth(2.25)
+          .setDisplaySize(164, 188)
+          .setDepth(2.2)
       );
     }
 
-    if (this.scene.textures.exists(AWAKENING_ASSET_KEYS.TEMPLE_PACK)) {
+    if (this.scene.textures.exists(AWAKENING_ASSET_KEYS.NATURE_RUINS)) {
       this.trackObj(
         this.scene.add
-          .image(fallX, 248, AWAKENING_ASSET_KEYS.TEMPLE_PACK, "awk_oculus_waterfall")
-          .setOrigin(0.5, 0)
-          .setDisplaySize(176, 138)
-          .setDepth(2.46)
+          .image(fallX, 58, AWAKENING_ASSET_KEYS.NATURE_RUINS, "awk_ceiling_arch")
+          .setOrigin(0.5, 0.5)
+          .setDisplaySize(290, 174)
+          .setTint(0x7c9782)
+          .setAlpha(0.92)
+          .setDepth(2.38)
       );
     }
 
-    if (this.scene.textures.exists(WATER_FLOW_TEX_KEY)) {
+    if (this.scene.textures.exists(FG_ROOTS_LEFT_KEY) && this.scene.textures.exists(FG_ROOTS_RIGHT_KEY)) {
+      this.trackObj(
+        this.scene.add
+          .image(fallX - 118, -22, FG_ROOTS_LEFT_KEY)
+          .setOrigin(0.5, 0)
+          .setDisplaySize(224, 196)
+          .setFlipX(true)
+          .setTint(0x7e9686)
+          .setAlpha(0.9)
+          .setDepth(2.4)
+      );
+      this.trackObj(
+        this.scene.add
+          .image(fallX + 120, -22, FG_ROOTS_RIGHT_KEY)
+          .setOrigin(0.5, 0)
+          .setDisplaySize(224, 196)
+          .setFlipX(true)
+          .setTint(0x7e9686)
+          .setAlpha(0.9)
+          .setDepth(2.4)
+      );
+    }
+
+    // 2. High-origin irregular multi-stream cascade (`y = 58 .. 772`) widening naturally downward
+    if (this.scene.textures.exists(WATER_FLOW_BACK_KEY)) {
       this.waterfallBackVeil = this.trackObj(
         this.scene.add
-          .tileSprite(fallX, topY + fallH / 2, 114, fallH, WATER_FLOW_TEX_KEY)
-          .setTint(0x7ac3c8)
-          .setAlpha(0.34)
-          .setDepth(1.88)
+          .tileSprite(fallX, sourceY + fallH / 2, 108, fallH, WATER_FLOW_BACK_KEY)
+          .setTint(0x63acb2)
+          .setAlpha(0.4)
+          .setDepth(2.34)
       );
+    }
 
+    if (this.scene.textures.exists(WATER_FLOW_CORE_KEY)) {
       this.waterfallMainStream = this.trackObj(
         this.scene.add
-          .tileSprite(fallX + 2, topY + fallH / 2 + 2, 68, fallH - 4, WATER_FLOW_TEX_KEY)
-          .setTint(0xb5eef2)
-          .setAlpha(0.54)
+          .tileSprite(fallX, sourceY + fallH / 2 + 12, 74, fallH - 12, WATER_FLOW_CORE_KEY)
+          .setTint(0x98dcdf)
+          .setAlpha(0.64)
           .setDepth(4.26)
       );
 
-      this.waterfallWispStream = this.trackObj(
+      this.waterfallLeftTendril = this.trackObj(
         this.scene.add
-          .tileSprite(fallX + 10, topY + fallH / 2 + 4, 38, fallH - 8, WATER_FLOW_TEX_KEY)
-          .setTint(0xe0f8fa)
-          .setAlpha(0.34)
-          .setDepth(4.31)
+          .tileSprite(fallX - 22, sourceY + 56 + (fallH - 56) / 2, 34, fallH - 56, WATER_FLOW_CORE_KEY)
+          .setTint(0x74bfc4)
+          .setAlpha(0.42)
+          .setDepth(4.28)
       );
+      this.waterfallLeftTendril.tilePositionY = 140;
 
-      const sideH = poolTopY - 648;
+      this.waterfallRightTendril = this.trackObj(
+        this.scene.add
+          .tileSprite(fallX + 20, sourceY + 42 + (fallH - 42) / 2, 38, fallH - 42, WATER_FLOW_CORE_KEY)
+          .setFlipX(true)
+          .setTint(0x88d2d6)
+          .setAlpha(0.45)
+          .setDepth(4.29)
+      );
+      this.waterfallRightTendril.tilePositionY = 260;
+
+      const sideH = poolTopY - 646;
       this.waterfallSideStream = this.trackObj(
         this.scene.add
-          .tileSprite(1088, 648 + sideH / 2, 28, sideH, WATER_FLOW_TEX_KEY)
-          .setTint(0xa0dde0)
-          .setAlpha(0.38)
+          .tileSprite(1088, 646 + sideH / 2, 26, sideH, WATER_FLOW_CORE_KEY)
+          .setTint(0x90d3d6)
+          .setAlpha(0.4)
           .setDepth(4.28)
       );
     }
 
+    if (this.scene.textures.exists(WATER_FLOW_FOAM_KEY)) {
+      this.waterfallWispStream = this.trackObj(
+        this.scene.add
+          .tileSprite(fallX - 2, sourceY + 20 + (fallH - 20) / 2, 62, fallH - 20, WATER_FLOW_FOAM_KEY)
+          .setTint(0xdcf5f6)
+          .setAlpha(0.46)
+          .setDepth(4.33)
+      );
+    }
+
+    // 3. Upper canopy overhang & trailing foliage partially veiling the high water origin (`depth 4.44..4.52`)
+    const upperCapTex = this.scene.textures.exists(CANOPY_FEATHERED_KEY)
+      ? CANOPY_FEATHERED_KEY
+      : AWAKENING_ASSET_KEYS.TEMPLE_PACK;
+    if (this.scene.textures.exists(upperCapTex)) {
+      this.trackObj(
+        this.scene.add
+          .image(fallX - 92, -16, upperCapTex, upperCapTex === CANOPY_FEATHERED_KEY ? undefined : "awk_leafy_ceiling")
+          .setOrigin(0.5, 0)
+          .setDisplaySize(236, 178)
+          .setTint(0x94ad96)
+          .setDepth(4.48)
+      );
+      this.trackObj(
+        this.scene.add
+          .image(fallX + 94, -18, upperCapTex, upperCapTex === CANOPY_FEATHERED_KEY ? undefined : "awk_leafy_ceiling")
+          .setOrigin(0.5, 0)
+          .setDisplaySize(240, 182)
+          .setFlipX(true)
+          .setTint(0x90aa92)
+          .setDepth(4.48)
+      );
+    }
+
+    if (this.scene.textures.exists(SHELTER_ASSET_KEYS.DECORATIONS)) {
+      this.placeBottomLandmark(
+        SHELTER_ASSET_KEYS.DECORATIONS,
+        "dec_moss_ledges",
+        1088,
+        658,
+        44,
+        22,
+        4.42,
+        0.88,
+        0x7a9989,
+        true
+      );
+    }
+
+    if (this.scene.textures.exists(AWAKENING_ASSET_KEYS.NATURE_RUINS)) {
+      for (const vf of [
+        { x: fallX - 46, y: 110, w: 68, h: 102, flip: false },
+        { x: fallX + 48, y: 104, w: 68, h: 106, flip: true },
+      ]) {
+        const spr = this.trackObj(
+          this.scene.add
+            .image(vf.x, vf.y, AWAKENING_ASSET_KEYS.NATURE_RUINS, "awk_hanging_vine_curved")
+            .setOrigin(0.5, 0)
+            .setDisplaySize(vf.w, vf.h)
+            .setFlipX(vf.flip)
+            .setTint(0x88b47b)
+            .setAlpha(0.9)
+            .setDepth(4.5)
+        );
+        this.swayingVines.push({
+          sprite: spr,
+          baseAngle: 0,
+          ampDeg: 1.8,
+          phase: vf.x * 0.03,
+          speed: 1.15,
+        });
+      }
+    }
+
+    // 4. Falling waterfall spray droplets + plunge ripples, surface disturbance & mist into pool
+    for (let i = 0; i < 14; i += 1) {
+      const dx = fallX + (i - 6.5) * 6.4;
+      const startY = 128 + (i % 4) * 28;
+      const dot = this.trackObj(
+        this.scene.add
+          .ellipse(dx, startY + ((i * 59) % Math.max(80, poolTopY - startY)), 2.2, 9, 0xd2f4f5, 0.48)
+          .setDepth(4.36)
+      );
+      this.waterfallSprayDrops.push({
+        dot,
+        x: dx,
+        startY,
+        endY: poolTopY - 4,
+        vy: 265 + (i % 5) * 26,
+        phase: i * 0.7,
+      });
+    }
+
     if (this.scene.textures.exists(SHELTER_ASSET_KEYS.FX_SHEET)) {
       for (const pl of [
-        { x: fallX, y: poolTopY + 3, w: 205, h: 64, frame: "fx_water_ripple", alpha: 0.44 },
-        { x: fallX, y: poolTopY - 6, w: 142, h: 64, frame: "fx_splash", alpha: 0.48 },
-        { x: 1088, y: poolTopY + 2, w: 72, h: 28, frame: "fx_water_ripple", alpha: 0.34 },
+        { x: fallX, y: poolTopY + 4, w: 230, h: 70, frame: "fx_water_ripple", alpha: 0.5 },
+        { x: fallX, y: poolTopY - 8, w: 168, h: 72, frame: "fx_splash", alpha: 0.56 },
+        { x: 1088, y: poolTopY + 2, w: 72, h: 28, frame: "fx_water_ripple", alpha: 0.36 },
       ]) {
         const spr = this.trackObj(
           this.scene.add
@@ -1092,8 +1711,9 @@ export class AwakeningArtLayer {
       }
 
       for (const mist of [
-        { x: fallX - 24, y: poolTopY - 18, size: 165, alpha: 0.18 },
-        { x: fallX + 26, y: poolTopY - 14, size: 155, alpha: 0.16 },
+        { x: fallX - 28, y: poolTopY - 22, size: 175, alpha: 0.14 },
+        { x: fallX + 30, y: poolTopY - 16, size: 165, alpha: 0.13 },
+        { x: fallX, y: 540, size: 130, alpha: 0.08 },
       ]) {
         const spr = this.trackObj(
           this.scene.add
@@ -1198,78 +1818,154 @@ export class AwakeningArtLayer {
         );
       }
 
-      // Massive overarching World-Tree root arch spanning top of climb Zone 1 & Gatehouse divide
+      // Legitimate eastern portal root framing tucked cleanly behind the ceiling canopy (removed the blue-highlighted upper trunk & branch fragments)
+      const treeTex = this.scene.textures.exists(CLIMB_ARCH_CLEAN_KEY)
+        ? CLIMB_ARCH_CLEAN_KEY
+        : SHELTER_ASSET_KEYS.CLIMB_ROOTS;
+      const treeFrame = treeTex === CLIMB_ARCH_CLEAN_KEY ? undefined : "climb_arch_root";
       this.trackObj(
         this.scene.add
-          .image(1764, 155, SHELTER_ASSET_KEYS.CLIMB_ROOTS, "climb_arch_root")
+          .image(3035, 428, treeTex, treeFrame)
           .setOrigin(0.5, 0.5)
-          .setDisplaySize(320, 210)
-          .setTint(0x7c8e82)
-          .setAlpha(0.9)
-          .setDepth(2.38)
-      );
-      this.trackObj(
-        this.scene.add
-          .image(2560, 215, SHELTER_ASSET_KEYS.CLIMB_ROOTS, "climb_arch_root")
-          .setOrigin(0.5, 0.5)
-          .setDisplaySize(290, 270)
+          .setDisplaySize(440, 720)
           .setFlipX(true)
-          .setTint(0x75887c)
-          .setAlpha(0.88)
-          .setDepth(2.4)
-      );
-      this.trackObj(
-        this.scene.add
-          .image(3015, 545, SHELTER_ASSET_KEYS.CLIMB_ROOTS, "climb_arch_root")
-          .setOrigin(0.5, 0.5)
-          .setDisplaySize(390, 460)
-          .setFlipX(true)
-          .setTint(0x88998e)
-          .setAlpha(0.68)
+          .setTint(0x889b8d)
+          .setAlpha(0.86)
           .setDepth(0.65)
       );
+
+      // Grounded lower root flare anchoring the left base of the Eastern Portal (`x = 2885, y = 768`)
+      const forkTex = this.scene.textures.exists(CLIMB_FORK_CLEAN_KEY)
+        ? CLIMB_FORK_CLEAN_KEY
+        : SHELTER_ASSET_KEYS.CLIMB_ROOTS;
+      const forkFrame = forkTex === CLIMB_FORK_CLEAN_KEY ? undefined : "climb_fork_trunk";
+      this.trackObj(
+        this.scene.add
+          .image(2885, 768, forkTex, forkFrame)
+          .setOrigin(0.5, 1)
+          .setDisplaySize(164, 256)
+          .setTint(0x809484)
+          .setAlpha(0.84)
+          .setDepth(0.64)
+      );
+
+      const portalTreeShadow = this.trackObj(this.scene.add.graphics().setDepth(0.63));
+      portalTreeShadow.fillStyle(0x07120e, 0.45);
+      portalTreeShadow.fillEllipse(2995, 764, 340, 24);
     }
 
-    // Horizontal twisted boughs growing DIRECTLY out of nearby pillars/ledges to hold Vine 0 and Vine 2 (zero floating sticks!)
-    if (hasClimbRoots) {
+    // Compact root & canopy attachment anchors so every climbing vine emerges seamlessly from foliage or tower roots
+    const attachTex = this.scene.textures.exists(CLIMB_BRANCH_CLEAN_KEY)
+      ? CLIMB_BRANCH_CLEAN_KEY
+      : SHELTER_ASSET_KEYS.CLIMB_ROOTS;
+    const attachFrame = attachTex === CLIMB_BRANCH_CLEAN_KEY ? undefined : "climb_branch_horiz";
+    if (this.scene.textures.exists(attachTex)) {
+      // Anchors Vine 0 (x=1836) cleanly into Plate A ledge root system (`1860, 580`)
       this.trackObj(
         this.scene.add
-          .image(1885, 558, SHELTER_ASSET_KEYS.CLIMB_ROOTS, "climb_branch_horiz")
+          .image(1852, 574, attachTex, attachFrame)
           .setOrigin(0.5, 0.5)
-          .setDisplaySize(195, 52)
-          .setTint(0x8c9e8d)
-          .setDepth(3.15)
+          .setDisplaySize(96, 36)
+          .setAngle(-8)
+          .setTint(0x849685)
+          .setDepth(2.95)
       );
+      // Anchors Vine 1 (x=1764) tucked high inside the overhead leafy canopy (`y = 74`, behind depth 2.48 foliage)
       this.trackObj(
         this.scene.add
-          .image(2365, 398, SHELTER_ASSET_KEYS.CLIMB_ROOTS, "climb_branch_horiz")
+          .image(1760, 74, attachTex, attachFrame)
           .setOrigin(0.5, 0.5)
-          .setDisplaySize(215, 54)
+          .setDisplaySize(148, 46)
+          .setTint(0x748877)
+          .setDepth(2.38)
+      );
+      // Anchors Vine 2 (x=2307) cleanly out of Shard 3 cliff tower roots (`2405`)
+      this.trackObj(
+        this.scene.add
+          .image(2326, 412, attachTex, attachFrame)
+          .setOrigin(0.5, 0.5)
+          .setDisplaySize(116, 38)
+          .setAngle(6)
           .setFlipX(true)
-          .setTint(0x8c9e8d)
-          .setDepth(3.15)
+          .setTint(0x849685)
+          .setDepth(2.95)
       );
     }
 
-    // Build dynamic curved living vines for every climbZone
+    // Build natural hand-painted-texture rigged living vines for every climbZone (preserving exact climb paths!)
+    const hasPaintedVines =
+      this.scene.textures.exists(CLIMB_VINE_TOP_KEY) &&
+      this.scene.textures.exists(CLIMB_VINE_MID_KEY) &&
+      this.scene.textures.exists(CLIMB_VINE_BOT_KEY);
+
     for (let i = 0; i < climbZones.length; i++) {
       const cz = climbZones[i];
       const cx = cz.x + cz.width / 2;
-      const topY = cz.y - 6;
-      const height = cz.height + 10;
-      const segs = 10;
-      const phases = Array.from({ length: segs + 1 }, (_, k) => i * 1.3 + k * 0.48);
-      const speeds = Array.from({ length: segs + 1 }, (_, k) => 1.05 + (k % 3) * 0.22);
+      // Visually extend Vine 1 high into canopy leaves & Vine 2 smoothly into tower root anchor
+      const extraTop = i === 1 ? 108 : i === 2 ? 26 : 2;
+      const topY = cz.y - extraTop;
+      const height = cz.height + extraTop + 6;
+      const segs = 12;
+      const phases = Array.from({ length: segs + 1 }, (_, k) => i * 1.3 + k * 0.45);
+      const speeds = Array.from({ length: segs + 1 }, (_, k) => 0.95 + (k % 3) * 0.2);
       const bendOffsets = new Array(segs + 1).fill(0);
-      const budCount = Math.max(6, Math.round(height / 36));
+      const budCount = Math.max(6, Math.round(height / 44));
       const budOffsets = Array.from({ length: budCount }, (_, k) => ({
         t: (k + 0.7) / (budCount + 0.5),
         side: k % 2 === 0 ? 1 : -1,
         hasBud: k % 3 === 1,
       }));
-      const gfx = this.trackObj(this.scene.add.graphics().setDepth(3.38));
+      const gfx = this.trackObj(this.scene.add.graphics().setDepth(3.36));
+
+      const segments: Phaser.GameObjects.Image[] = [];
+      if (hasPaintedVines) {
+        const segCount = Math.max(4, Math.round(height / 68));
+        const segH = (height / segCount) * 1.24;
+        for (let sIdx = 0; sIdx < segCount; sIdx += 1) {
+          const texKey =
+            sIdx === 0
+              ? CLIMB_VINE_TOP_KEY
+              : sIdx === segCount - 1
+                ? CLIMB_VINE_BOT_KEY
+                : CLIMB_VINE_MID_KEY;
+          const img = this.trackObj(
+            this.scene.add
+              .image(cx, topY + (sIdx * height) / segCount, texKey)
+              .setOrigin(0.5, 0.08)
+              .setDisplaySize(54, segH)
+              .setFlipX((i + sIdx) % 2 === 1)
+              .setTint(0x95ad88)
+              .setAlpha(0.95)
+              .setDepth(3.4)
+          );
+          segments.push(img);
+        }
+      }
+
+      // Mossy vine attachment wrap knot at the overhead anchor point
+      if (this.scene.textures.exists(AWAKENING_ASSET_KEYS.NATURE_RUINS)) {
+        const anchorTendril = this.trackObj(
+          this.scene.add
+            .image(cx, topY - 4, AWAKENING_ASSET_KEYS.NATURE_RUINS, "awk_hanging_vine_curved")
+            .setOrigin(0.5, 0)
+            .setDisplaySize(56, 68)
+            .setFlipX(i % 2 === 1)
+            .setTint(0x7c9e6c)
+            .setAlpha(0.86)
+            .setDepth(3.34)
+        );
+        this.swayingVines.push({
+          sprite: anchorTendril,
+          baseAngle: 0,
+          ampDeg: 1.4,
+          phase: i * 1.1,
+          speed: 0.9,
+        });
+      }
+
       this.dynamicClimbVines.push({
         gfx,
+        segments,
         cx,
         topY,
         height,
@@ -1303,20 +1999,51 @@ export class AwakeningArtLayer {
       if (b.width <= 60 && b.height >= 160) {
         const isCenterGateDivider = b.left > 2400 && b.left < 2700;
         if (isCenterGateDivider) {
-          // Wrap divider cleanly inside fluted stone gatehouse column reaching into ceiling
-          terrainBack.fillStyle(0x0d1715, 0.95);
-          terrainBack.fillRect(b.left, b.top, b.width, b.height);
-          if (hasTemplePack) {
+          // Extend the Puzzle Door's ancient carved stone masonry & intertwined roots continuously
+          // upward from `y = 390` all the way into the cavern ceiling (`y = 40..395`, Task 2)
+          const cx = b.left + b.width / 2;
+          terrainBack.fillStyle(0x0d1715, 0.94);
+          terrainBack.fillRect(b.left, 44, b.width, b.top + b.height - 44);
+          if (hasTiles) {
+            const segH = 148;
+            const segs = 3;
+            for (let s = 0; s < segs; s += 1) {
+              const sy = 20 + s * 124;
+              this.trackObj(
+                this.scene.add
+                  .image(cx, sy, SHELTER_ASSET_KEYS.PLATFORM_TILES, "plat_pillar_wall")
+                  .setOrigin(0.5, 0)
+                  .setDisplaySize(b.width + 14, segH)
+                  .setFlipX(s % 2 === 1)
+                  .setTint(0x849184)
+                  .setAlpha(0.95)
+                  .setDepth(2.52)
+              );
+            }
+          }
+          if (this.scene.textures.exists(SHELTER_ASSET_KEYS.CLIMB_ROOTS)) {
+            this.trackObj(
+              this.scene.add
+                .image(cx, 224, SHELTER_ASSET_KEYS.CLIMB_ROOTS, "climb_stone_roots")
+                .setOrigin(0.5, 0.5)
+                .setDisplaySize(b.width + 46, 376)
+                .setFlipX(true)
+                .setTint(0x8f9f8a)
+                .setAlpha(0.95)
+                .setDepth(2.6)
+            );
+          }
+          if (this.scene.textures.exists(SHELTER_ASSET_KEYS.DECORATIONS)) {
             this.placeBottomLandmark(
-              AWAKENING_ASSET_KEYS.TEMPLE_PACK,
-              "awk_fluted_pillar",
-              b.left + b.width / 2,
-              b.top + b.height + 4,
-              b.width + 24,
-              b.height + 64,
-              2.55,
-              0.92,
-              0x8ca092
+              SHELTER_ASSET_KEYS.DECORATIONS,
+              "dec_moss_floor",
+              cx,
+              402,
+              86,
+              26,
+              2.65,
+              0.88,
+              0x859a86
             );
           }
           continue;
@@ -1461,7 +2188,7 @@ export class AwakeningArtLayer {
         b.left === 1860
           ? "plat_root_supported"
           : b.left === 2100
-            ? "plat_root_branch"
+            ? "plat_moss_med"
             : b.left === 2370
               ? "plat_thin_slab"
               : b.left === 2680
@@ -1470,6 +2197,11 @@ export class AwakeningArtLayer {
                   ? "plat_moss_med"
                   : "plat_moss_small";
       const deckFrac = this.getDeckFrac(SHELTER_ASSET_KEYS.PLATFORM_TILES, frame, 0.115);
+      if (b.left === 2100) {
+        const capShadow = this.trackObj(this.scene.add.graphics().setDepth(2.94));
+        capShadow.fillStyle(0x07120e, 0.44);
+        capShadow.fillEllipse(2180, b.top + 38, 128, 16);
+      }
       this.trackObj(
         this.scene.add
           .image(b.left + b.width / 2, b.top, SHELTER_ASSET_KEYS.PLATFORM_TILES, frame)
@@ -1520,43 +2252,50 @@ export class AwakeningArtLayer {
   }
 
   /**
-   * Continuous irregular rocky & emerald leafy cavern ceiling with realistic skylight gaps
-   * and softly swaying overhead hanging vines.
+   * Continuous irregular rocky & emerald leafy cavern ceiling using edge-feathered canopy segments
+   * blended smoothly into the upper rock brow and cavern fissures (zero vertical panel cuts).
    */
   private createIrregularCavernCeilingAndVines(): void {
-    const gfx = this.trackObj(this.scene.add.graphics().setDepth(2.3));
-    gfx.fillStyle(0x0b1412, 1);
+    const gfx = this.trackObj(this.scene.add.graphics().setDepth(2.35));
+    gfx.fillStyle(0x091210, 0.96);
     gfx.beginPath();
-    gfx.moveTo(0, 0);
-    gfx.lineTo(3200, 0);
-    gfx.lineTo(3200, 82);
-    // Irregular craggy rock contour dipping & thinning around skylight fissures (355, 905, 1595, 2150, 2885)
-    for (let x = 3200; x >= 0; x -= 60) {
-      const nearSkylight = [355, 905, 1595, 2150, 2885].some((sx) => Math.abs(x - sx) < 95);
-      const y = nearSkylight ? 34 + ((x * 7) % 18) : 64 + Math.sin(x * 0.015) * 18 + ((x * 13) % 14);
+    gfx.moveTo(0, -16);
+    gfx.lineTo(3200, -16);
+    gfx.lineTo(3200, 72);
+    // Continuous uneven stone ceiling brow dipping smoothly around skylight openings
+    for (let x = 3200; x >= 0; x -= 50) {
+      const nearSkylight = [355, 1595, 2150, 2885].some((sx) => Math.abs(x - sx) < 88);
+      const y = nearSkylight ? 24 + ((x * 7) % 14) : 52 + Math.sin(x * 0.014) * 16 + ((x * 11) % 12);
       gfx.lineTo(x, y);
     }
     gfx.closePath();
     gfx.fillPath();
 
-    if (this.scene.textures.exists(AWAKENING_ASSET_KEYS.TEMPLE_PACK)) {
+    const canopyKey = this.scene.textures.exists(CANOPY_FEATHERED_KEY)
+      ? CANOPY_FEATHERED_KEY
+      : AWAKENING_ASSET_KEYS.TEMPLE_PACK;
+    const canopyFrame = canopyKey === CANOPY_FEATHERED_KEY ? undefined : "awk_leafy_ceiling";
+
+    if (this.scene.textures.exists(canopyKey)) {
       const clusters = [
-        { x: 165, w: 430, h: 225, flip: false },
-        { x: 560, w: 410, h: 220, flip: true },
-        { x: 1210, w: 420, h: 228, flip: false },
-        { x: 1475, w: 280, h: 205, flip: true },
-        { x: 1850, w: 420, h: 225, flip: false },
-        { x: 2440, w: 430, h: 230, flip: true },
-        { x: 2740, w: 290, h: 210, flip: false },
-        { x: 3060, w: 360, h: 225, flip: true },
+        { x: 185, y: -22, w: 460, h: 228, flip: false, tint: 0x9cb39e, alpha: 0.95 },
+        { x: 520, y: -26, w: 440, h: 220, flip: true, tint: 0x94ac96, alpha: 0.94 },
+        { x: 1210, y: -24, w: 460, h: 226, flip: false, tint: 0x96ae98, alpha: 0.95 },
+        { x: 1525, y: -32, w: 420, h: 210, flip: true, tint: 0x8ea690, alpha: 0.93 },
+        { x: 1890, y: -22, w: 465, h: 230, flip: false, tint: 0x97af99, alpha: 0.95 },
+        { x: 2275, y: -28, w: 445, h: 222, flip: true, tint: 0x92aa94, alpha: 0.94 },
+        { x: 2635, y: -22, w: 455, h: 226, flip: false, tint: 0x95ad97, alpha: 0.95 },
+        { x: 3015, y: -24, w: 470, h: 230, flip: true, tint: 0x98b09a, alpha: 0.95 },
       ];
       for (const c of clusters) {
         this.trackObj(
           this.scene.add
-            .image(c.x, -8, AWAKENING_ASSET_KEYS.TEMPLE_PACK, "awk_leafy_ceiling")
+            .image(c.x, c.y, canopyKey, canopyFrame)
             .setOrigin(0.5, 0)
             .setDisplaySize(c.w, c.h)
             .setFlipX(c.flip)
+            .setTint(c.tint)
+            .setAlpha(c.alpha)
             .setDepth(2.48)
         );
       }
@@ -1815,8 +2554,6 @@ export class AwakeningArtLayer {
     }
 
     for (const g of [
-      { x: 2492, y: 615, size: 120, alpha: 0.14 },
-      { x: 2630, y: 615, size: 120, alpha: 0.14 },
       { x: 2940, y: 650, size: 195, alpha: 0.14 },
     ]) {
       const sprite = this.trackObj(

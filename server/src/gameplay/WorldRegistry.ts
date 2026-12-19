@@ -382,26 +382,8 @@ export const WORLD_ROOMS: Record<string, ServerRoomBlueprint> = {
     plates: [],
     door: null,
     crystal: { x: 1190, y: 805, interactRadius: 110 },
-    trainingTarget: {
-      id: "r2_training_ash",
-      characterId: "character_a",
-      x: 1940,
-      y: 755,
-    },
-    trainingTargets: [
-      {
-        id: "r2_training_ash",
-        characterId: "character_a",
-        x: 1940,
-        y: 755,
-      },
-      {
-        id: "r2_training_frost",
-        characterId: "character_b",
-        x: 2120,
-        y: 755,
-      },
-    ],
+    trainingTarget: null,
+    trainingTargets: [],
     echoResonancePuzzle: {
       id: "r2_echo_resonance",
       flagId: "echo_resonance_sanctuary",
@@ -436,13 +418,12 @@ export const WORLD_ROOMS: Record<string, ServerRoomBlueprint> = {
       interactRadius: 125,
       lines: [
         "Rest beside the Echo Nest below, little Kips. Its crystal remembers your warmth.",
-        "Hone your Echo Claw against the amber and cyan targets before venturing deeper.",
+        "Walk softly through the Ancient Root Courtyard to the east; quiet waters still echo the sanctuary's song.",
         "Above the eastern gorge wait both the synchronized Resonance crystals and Bramble's hidden curio shop.",
       ],
     },
     waterZones: [
       { x: 592, y: 802, width: 258, height: 83 },
-      { x: 2410, y: 802, width: 350, height: 83 },
     ],
     metalZones: [],
     hideZones: [],

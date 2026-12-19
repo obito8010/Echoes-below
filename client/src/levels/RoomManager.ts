@@ -8,7 +8,7 @@ import type { WorldSnapshot } from "../network/GameplaySync";
 import { PlatformCollision } from "../physics/PlatformCollision";
 import { AtmosphericSystem } from "./AtmosphericSystem";
 import { AwakeningArtLayer } from "./AwakeningArtLayer";
-import { ensureAwakeningAssetsLoaded } from "./AwakeningAssetManifest";
+import { ensureAwakeningAssetsLoaded, registerAwakeningAtlasFrames } from "./AwakeningAssetManifest";
 import { DrownedArchivesArtLayer } from "./DrownedArchivesArtLayer";
 import { ensureDrownedArchivesAssetsLoaded } from "./DrownedArchivesAssetManifest";
 import { HollowBloomArtLayer } from "./HollowBloomArtLayer";
@@ -134,7 +134,8 @@ export class RoomManager {
         blueprint.climbZones
       );
     } else if (isShelter) {
-      await ensureShelterAssetsLoaded(this.scene);
+      await ensureAwakeningAssetsLoaded(this.scene);
+      registerAwakeningAtlasFrames(this.scene);
       shelterArt = new ShelterArtLayer(this.scene);
       shelterArt.build(
         blueprint.worldWidth,
@@ -155,7 +156,8 @@ export class RoomManager {
         }
       );
     } else if (isShop) {
-      await ensureShelterAssetsLoaded(this.scene);
+      await ensureAwakeningAssetsLoaded(this.scene);
+      registerAwakeningAtlasFrames(this.scene);
       shopArt = new ShopArtLayer(this.scene);
       shopArt.build(
         blueprint.worldWidth,
@@ -287,7 +289,7 @@ export class RoomManager {
       }),
       triggerInteractionEffect: (effect: string, listenerX?: number) => {
         if (effect === "npc_talk" || effect === "shop_open") {
-          shelterArt?.playCaretakerReaction();
+          shelterArt?.playCaretakerReaction(listenerX);
           shopArt?.playReaction();
         } else if (effect === "echo_nest_heal") {
           shelterArt?.playEchoNestPulse();
@@ -310,7 +312,7 @@ export class RoomManager {
         partnerFocus?: Point2D | null
       ) => {
         awakeningArt?.update(deltaMs, localFocus, partnerFocus);
-        shelterArt?.update(deltaMs);
+        shelterArt?.update(deltaMs, localFocus, partnerFocus);
         shopArt?.update(deltaMs);
         passageArt?.update(deltaMs);
         hollowBloomArt?.update(deltaMs);
