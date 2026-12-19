@@ -185,7 +185,12 @@ export class PlatformCollision {
   }
 
   clearAll(): void {
-    this.solids.clear(true, true);
-    this.dynamics.clear(true, true);
+    // Phaser destroys group.children during Scene.shutdown before SHUTDOWN listeners fire.
+    if ((this.solids as unknown as { children?: unknown }).children) {
+      this.solids.clear(true, true);
+    }
+    if ((this.dynamics as unknown as { children?: unknown }).children) {
+      this.dynamics.clear(true, true);
+    }
   }
 }

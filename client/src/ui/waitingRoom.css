@@ -242,3 +242,97 @@
     max-width: none;
   }
 }
+
+@media (max-height: 500px) and (pointer: coarse), (max-height: 460px) and (max-width: 960px) {
+  .echoes-waiting-panel {
+    max-width: min(95vw, 800px);
+  }
+
+  .echoes-waiting-banner {
+    padding: 6px 10px;
+    margin-bottom: 8px;
+    font-size: 12px;
+  }
+
+  .echoes-waiting-grid {
+    gap: 8px;
+    margin-bottom: 8px;
+  }
+
+  .echoes-player-card {
+    padding: 8px 10px;
+    gap: 5px;
+  }
+
+  .echoes-player-name {
+    font-size: 12px;
+  }
+
+  .echoes-badge {
+    padding: 2px 6px;
+    font-size: 10px;
+  }
+
+  .echoes-player-portrait-row {
+    gap: 8px;
+  }
+
+  .echoes-portrait-frame {
+    width: 38px;
+    height: 38px;
+  }
+
+  .echoes-portrait-frame img,
+  .echoes-character-card .echoes-portrait-frame img {
+    width: 32px !important;
+    height: 32px !important;
+  }
+
+  .echoes-portrait-title {
+    font-size: 12px;
+  }
+
+  .echoes-portrait-sub {
+    font-size: 10px;
+  }
+
+  .echoes-character-picker {
+    margin-bottom: 8px;
+  }
+
+  .echoes-section-label {
+    margin-bottom: 4px;
+    font-size: 10px;
+  }
+
+  .echoes-character-options {
+    gap: 8px;
+  }
+
+  .echoes-character-card {
+    min-height: 46px;
+    padding: 6px 10px;
+    gap: 8px;
+  }
+
+  .echoes-waiting-actions {
+    gap: 8px;
+  }
+
+  .echoes-waiting-actions .echoes-btn {
+    min-height: 36px;
+    padding: 6px 12px;
+    font-size: 12px;
+  }
+
+  .echoes-host-hint {
+    margin-top: 6px;
+    font-size: 11px;
+  }
+
+  .echoes-copy-btn {
+    min-height: 30px;
+    padding: 4px 10px;
+    font-size: 11px;
+  }
+}

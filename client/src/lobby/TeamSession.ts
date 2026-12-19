@@ -197,6 +197,10 @@ export class TeamSession {
     }
     this.unsubscribers.length = 0;
     this.handlers = null;
-    await this.room.leave();
+    try {
+      await this.room.leave();
+    } catch {
+      // Ignore already-closed or interrupted socket errors during leave
+    }
   }
 }

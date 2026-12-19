@@ -402,7 +402,7 @@
 /* Mobile Pause Modal */
 .echoes-mobile-pause-card {
   max-width: 360px !important;
-  padding: 22px !important;
+  padding: 20px !important;
 }
 
 .echoes-mobile-pause-actions {
@@ -410,6 +410,32 @@
   flex-direction: column;
   gap: 10px;
   margin-top: 14px;
+}
+
+.echoes-hud--mobile .echoes-modal-backdrop,
+.echoes-hud--mobile .echoes-modal {
+  touch-action: pan-y;
+}
+
+.echoes-hud--mobile .echoes-btn {
+  touch-action: manipulation;
+}
+
+@media (max-height: 440px) {
+  .echoes-mobile-pause-card {
+    padding: 14px 16px !important;
+  }
+
+  .echoes-mobile-pause-actions {
+    gap: 7px;
+    margin-top: 10px;
+  }
+
+  .echoes-mobile-pause-actions .echoes-btn {
+    min-height: 38px;
+    padding: 7px 14px;
+    font-size: 12px;
+  }
 }
 
 @media (max-height: 400px) and (pointer: coarse) {

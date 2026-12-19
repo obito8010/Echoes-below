@@ -484,3 +484,123 @@
     max-width: none;
   }
 }
+
+@media (max-height: 500px) and (pointer: coarse), (max-height: 460px) and (max-width: 960px) {
+  .echoes-overlay {
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    touch-action: pan-y;
+    pointer-events: auto;
+    justify-content: flex-start;
+    gap: 8px;
+    padding:
+      max(8px, env(safe-area-inset-top))
+      max(12px, env(safe-area-inset-right))
+      max(8px, env(safe-area-inset-bottom))
+      max(12px, env(safe-area-inset-left));
+  }
+
+  .echoes-topbar {
+    gap: 8px;
+    flex-shrink: 0;
+  }
+
+  .echoes-topbar .echoes-btn {
+    min-height: 34px !important;
+    padding: 5px 12px !important;
+    font-size: 11px !important;
+  }
+
+  .echoes-status-pill {
+    padding: 5px 10px;
+    gap: 7px;
+    font-size: 11px;
+  }
+
+  .echoes-center-stage {
+    margin: auto 0;
+    padding: 14px 20px 14px;
+    flex-shrink: 0;
+  }
+
+  .echoes-title {
+    font-size: clamp(1.3rem, 5.2vh, 1.95rem);
+    letter-spacing: 0.16em;
+    text-indent: 0.16em;
+  }
+
+  .echoes-divider {
+    margin: 7px auto 6px;
+  }
+
+  .echoes-subtitle {
+    margin: 0 0 10px;
+    font-size: 12px;
+    line-height: 1.35;
+  }
+
+  .echoes-menu-actions {
+    gap: 7px;
+  }
+
+  .echoes-btn {
+    min-height: 36px;
+    padding: 7px 14px;
+    font-size: 12px;
+  }
+
+  .echoes-btn-primary {
+    min-height: 40px;
+    font-size: 13px;
+  }
+
+  .echoes-btn-secondary {
+    min-height: 34px;
+    padding: 6px 10px;
+    font-size: 11px;
+  }
+
+  .echoes-footer {
+    font-size: 11px;
+    flex-shrink: 0;
+  }
+
+  .echoes-modal-backdrop {
+    padding:
+      max(8px, env(safe-area-inset-top))
+      max(12px, env(safe-area-inset-right))
+      max(8px, env(safe-area-inset-bottom))
+      max(12px, env(safe-area-inset-left));
+    touch-action: pan-y;
+  }
+
+  .echoes-modal {
+    max-height: 92dvh;
+    padding: 14px 18px 12px;
+    touch-action: pan-y;
+  }
+
+  .echoes-modal-title {
+    font-size: 17px;
+    margin-bottom: 3px;
+  }
+
+  .echoes-modal-subtitle {
+    font-size: 12px;
+    margin-bottom: 10px;
+  }
+
+  .echoes-setting-row {
+    padding: 8px 0;
+    gap: 5px;
+  }
+
+  .echoes-setting-header {
+    font-size: 13px;
+  }
+
+  .echoes-modal-actions {
+    margin-top: 12px;
+    padding-top: 10px;
+  }
+}

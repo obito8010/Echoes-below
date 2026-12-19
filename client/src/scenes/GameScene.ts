@@ -209,6 +209,7 @@ export class GameScene extends Phaser.Scene {
   private isMobileUi = false;
   private isMobilePaused = false;
   private isPortraitBlocked = false;
+  private isExitingToMenu = false;
   private touchInput: TouchInputController | null = null;
   private readonly onViewportChange = (): void => {
     this.syncResponsiveUiState();
@@ -290,6 +291,7 @@ export class GameScene extends Phaser.Scene {
     this.isMobileUi = isMobileTouchUiEnabled();
     this.isMobilePaused = false;
     this.isPortraitBlocked = this.isMobileUi && isPortraitViewport();
+    this.isExitingToMenu = false;
     this.createHud("Loading...", isMultiplayer);
     if (this.isMobileUi) {
       this.touchInput = new TouchInputController(document.body);
@@ -3141,6 +3143,19 @@ export class GameScene extends Phaser.Scene {
   }
 
   private async exitToMenu(): Promise<void> {
+    if (this.isExitingToMenu) {
+      return;
+    }
+    this.isExitingToMenu = true;
+    this.isMobilePaused = false;
+    if (this.pauseModalEl) {
+      this.pauseModalEl.hidden = true;
+    }
+    if (this.physics?.world && this.physics.world.isPaused) {
+      this.physics.world.resume();
+    }
+    this.touchInput?.setVisible(false);
+
     this.gameplaySync?.markIntentionalLeave();
     this.gameplaySync?.dispose();
     this.gameplaySync = null;
@@ -3148,7 +3163,12 @@ export class GameScene extends Phaser.Scene {
     if (this.teamSession) {
       const session = this.teamSession;
       this.teamSession = null;
-      await session.leave();
+      await Promise.race([
+        session.leave(),
+        new Promise<void>((resolve) => window.setTimeout(resolve, 1500)),
+      ]);
+    } else {
+      TeamSession.clearReconnectToken();
     }
     this.scene.start("MainMenuScene");
   }
