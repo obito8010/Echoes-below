@@ -3,6 +3,7 @@ import { formatTeamCode, normalizeTeamCode } from "../lobby/TeamCode";
 import type { TeamSession } from "../lobby/TeamSession";
 import type { MatchmakingService } from "../matchmaking/MatchmakingService";
 import type { PresenceSnapshot } from "../network/ServerConnection";
+import { mobileOrientationGuard } from "./MobileOrientationGuard";
 
 type LobbySubView = "select" | "join_code" | "random_queue";
 
@@ -227,10 +228,12 @@ export class LobbyView {
     });
 
     this.createOptionBtn.addEventListener("click", () => {
+      void mobileOrientationGuard.requestLandscapeFromGesture();
       void this.handleCreateTeam();
     });
 
     this.joinOptionBtn.addEventListener("click", () => {
+      void mobileOrientationGuard.requestLandscapeFromGesture();
       if (this.isBusy) {
         return;
       }
@@ -242,6 +245,7 @@ export class LobbyView {
     });
 
     this.randomOptionBtn.addEventListener("click", () => {
+      void mobileOrientationGuard.requestLandscapeFromGesture();
       if (this.isBusy) {
         return;
       }
@@ -263,6 +267,7 @@ export class LobbyView {
 
     this.codeForm.addEventListener("submit", (event) => {
       event.preventDefault();
+      void mobileOrientationGuard.requestLandscapeFromGesture();
       void this.handleJoinSubmit();
     });
 

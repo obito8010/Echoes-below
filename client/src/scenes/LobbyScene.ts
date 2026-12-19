@@ -3,6 +3,7 @@ import { LobbyService } from "../lobby/LobbyService";
 import { MatchmakingService } from "../matchmaking/MatchmakingService";
 import { ServerConnection } from "../network/ServerConnection";
 import { LobbyView } from "../ui/LobbyView";
+import { mobileOrientationGuard } from "../ui/MobileOrientationGuard";
 import { SettingsStore } from "../ui/SettingsStore";
 
 type SporeParticle = {
@@ -58,6 +59,7 @@ export class LobbyScene extends Phaser.Scene {
 
     this.scale.on("resize", this.handleResize, this);
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, this.cleanup, this);
+    mobileOrientationGuard.sync();
   }
 
   override update(_time: number, delta: number): void {

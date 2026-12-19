@@ -1,8 +1,8 @@
 import Phaser from "phaser";
 import { SoundEngine } from "../audio/SoundEngine";
-import { tryPreferLandscapeOrientation } from "../controls/DeviceDetection";
 import { ServerConnection } from "../network/ServerConnection";
 import { MainMenuView } from "../ui/MainMenuView";
+import { mobileOrientationGuard } from "../ui/MobileOrientationGuard";
 import { SettingsStore } from "../ui/SettingsStore";
 
 type FogBand = {
@@ -63,12 +63,12 @@ export class MainMenuScene extends Phaser.Scene {
     this.serverConnection = new ServerConnection();
     this.menuView = new MainMenuView({
       onPlay: () => {
-        void tryPreferLandscapeOrientation();
+        void mobileOrientationGuard.requestLandscapeFromGesture();
         this.scene.start("LobbyScene");
       },
       onLocalTest: () => {
         SoundEngine.unlockFromUserGesture();
-        void tryPreferLandscapeOrientation();
+        void mobileOrientationGuard.requestLandscapeFromGesture();
         const params = new URLSearchParams(window.location.search);
         const testRoom = params.get("testRoom");
         const testSpawn = params.get("testSpawn");
@@ -94,6 +94,7 @@ export class MainMenuScene extends Phaser.Scene {
 
     this.scale.on("resize", this.handleResize, this);
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, this.cleanup, this);
+    mobileOrientationGuard.sync();
   }
 
   override update(_time: number, delta: number): void {

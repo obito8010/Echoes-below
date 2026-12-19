@@ -4,6 +4,7 @@ import {
   type ExpeditionStartedPayload,
 } from "../lobby/TeamSession";
 import { ServerConnection } from "../network/ServerConnection";
+import { mobileOrientationGuard } from "../ui/MobileOrientationGuard";
 import { WaitingRoomView } from "../ui/WaitingRoomView";
 
 type WaitingRoomSceneData = {
@@ -61,12 +62,21 @@ export class WaitingRoomScene extends Phaser.Scene {
 
     this.teamSession.attach({
       onState: (state) => {
+        if (this.isLeaving || this.transitionToGame || !this.scene.isActive()) {
+          return;
+        }
         this.view?.renderState(state);
       },
       onNotice: (message) => {
+        if (this.isLeaving || this.transitionToGame || !this.scene.isActive()) {
+          return;
+        }
         this.view?.showNotice(message);
       },
       onStarted: (payload: ExpeditionStartedPayload) => {
+        if (this.isLeaving || this.transitionToGame || !this.scene.isActive()) {
+          return;
+        }
         this.transitionToGame = true;
         this.scene.start("GameScene", {
           teamSession: this.teamSession,
@@ -75,15 +85,22 @@ export class WaitingRoomScene extends Phaser.Scene {
         });
       },
       onDisconnected: () => {
+        if (this.isLeaving || this.transitionToGame || !this.scene.isActive()) {
+          return;
+        }
         this.view?.showDisconnected();
       },
     });
 
     this.scale.on("resize", this.handleResize, this);
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, this.cleanup, this);
+    mobileOrientationGuard.sync();
   }
 
   private async attemptReconnect(): Promise<void> {
+    if (this.isLeaving || this.transitionToGame || !this.scene.isActive()) {
+      return;
+    }
     this.view?.setReconnecting(true);
     const connection = new ServerConnection();
     const reconnected = await TeamSession.tryReconnect(
@@ -91,7 +108,10 @@ export class WaitingRoomScene extends Phaser.Scene {
       this.lastReconnectToken
     );
 
-    if (!this.scene.isActive()) {
+    if (this.isLeaving || this.transitionToGame || !this.scene.isActive()) {
+      if (reconnected) {
+        void reconnected.leave();
+      }
       return;
     }
 
@@ -109,18 +129,24 @@ export class WaitingRoomScene extends Phaser.Scene {
   }
 
   private async leaveAndReturnToLobby(): Promise<void> {
-    if (this.isLeaving) {
+    if (this.isLeaving || this.transitionToGame) {
       return;
     }
     this.isLeaving = true;
+    this.view?.setLeaving(true);
     const session = this.teamSession;
     this.teamSession = null;
     if (session) {
+      session.detach();
       await session.leave();
     } else {
       TeamSession.clearReconnectToken();
     }
-    this.scene.start("LobbyScene");
+    this.view?.destroy();
+    this.view = null;
+    if (this.scene.isActive()) {
+      this.scene.start("LobbyScene");
+    }
   }
 
   private drawBackdrop(width: number, height: number): void {

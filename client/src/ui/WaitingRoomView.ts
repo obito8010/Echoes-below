@@ -3,7 +3,7 @@ import type {
   TeamSlotState,
   TeamWaitingState,
 } from "../lobby/TeamSession";
-import { tryPreferLandscapeOrientation } from "../controls/DeviceDetection";
+import { mobileOrientationGuard } from "./MobileOrientationGuard";
 
 export type WaitingRoomCallbacks = {
   onSelectCharacter: (characterId: CharacterSlotId) => void;
@@ -45,6 +45,7 @@ export class WaitingRoomView {
   private readonly charCardA: HTMLButtonElement;
   private readonly charCardB: HTMLButtonElement;
 
+  private readonly leaveBtn: HTMLButtonElement;
   private readonly readyBtn: HTMLButtonElement;
   private readonly startBtn: HTMLButtonElement;
   private readonly reconnectBtn: HTMLButtonElement;
@@ -53,6 +54,7 @@ export class WaitingRoomView {
   private copyResetTimer: number | null = null;
   private noticeTimer: number | null = null;
   private currentCode = "";
+  private isLeaving = false;
 
   constructor(
     private readonly mySessionId: string,
@@ -152,37 +154,60 @@ export class WaitingRoomView {
     this.slotsGrid = this.require('[data-role="slots-grid"]');
     this.charCardA = this.require('[data-char="character_a"]');
     this.charCardB = this.require('[data-char="character_b"]');
+    this.leaveBtn = this.require('[data-role="leave-btn"]');
     this.readyBtn = this.require('[data-role="ready-btn"]');
     this.startBtn = this.require('[data-role="start-btn"]');
     this.reconnectBtn = this.require('[data-role="reconnect-btn"]');
     this.hostHintText = this.require('[data-role="host-hint"]');
 
-    this.require<HTMLButtonElement>('[data-role="leave-btn"]').addEventListener(
-      "click",
-      callbacks.onLeaveTeam
-    );
+    this.leaveBtn.addEventListener("click", () => {
+      if (this.isLeaving) {
+        return;
+      }
+      callbacks.onLeaveTeam();
+    });
     this.copyCodeBtn.addEventListener("click", () => {
       void this.copyCode();
     });
     this.charCardA.addEventListener("click", () => {
+      if (this.isLeaving) {
+        return;
+      }
       this.callbacks.onSelectCharacter("character_a");
     });
     this.charCardB.addEventListener("click", () => {
+      if (this.isLeaving) {
+        return;
+      }
       this.callbacks.onSelectCharacter("character_b");
     });
     this.readyBtn.addEventListener("click", () => {
-      void tryPreferLandscapeOrientation();
+      if (this.isLeaving) {
+        return;
+      }
+      void mobileOrientationGuard.requestLandscapeFromGesture();
       callbacks.onToggleReady();
     });
     this.startBtn.addEventListener("click", () => {
-      void tryPreferLandscapeOrientation();
+      if (this.isLeaving) {
+        return;
+      }
+      void mobileOrientationGuard.requestLandscapeFromGesture();
       this.startBtn.disabled = true;
       callbacks.onStartExpedition();
     });
-    this.reconnectBtn.addEventListener("click", callbacks.onReconnect);
+    this.reconnectBtn.addEventListener("click", () => {
+      if (this.isLeaving) {
+        return;
+      }
+      callbacks.onReconnect();
+    });
   }
 
   renderState(state: TeamWaitingState): void {
+    if (this.isLeaving) {
+      return;
+    }
     this.reconnectBtn.hidden = true;
     this.reconnectBtn.disabled = false;
     this.readyBtn.disabled = false;
@@ -272,8 +297,22 @@ export class WaitingRoomView {
   }
 
   setReconnecting(inProgress: boolean): void {
+    if (this.isLeaving) {
+      return;
+    }
     this.reconnectBtn.disabled = inProgress;
     this.reconnectBtn.textContent = inProgress ? "RECONNECTING..." : "RECONNECT";
+  }
+
+  setLeaving(leaving: boolean): void {
+    this.isLeaving = leaving;
+    this.leaveBtn.disabled = leaving;
+    this.leaveBtn.textContent = leaving ? "Leaving..." : "\u2190 Leave Team";
+    this.charCardA.disabled = leaving;
+    this.charCardB.disabled = leaving;
+    this.readyBtn.disabled = leaving;
+    this.startBtn.disabled = leaving;
+    this.reconnectBtn.disabled = leaving;
   }
 
   destroy(): void {

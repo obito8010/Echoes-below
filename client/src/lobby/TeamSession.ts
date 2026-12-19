@@ -53,6 +53,7 @@ export class TeamSession {
   private latestState: TeamWaitingState | null = null;
   private handlers: TeamSessionHandlers | null = null;
   private leavingIntentionally = false;
+  private leavePromise: Promise<void> | null = null;
   private readonly unsubscribers: Array<() => void> = [];
 
   constructor(private readonly room: Room) {
@@ -166,11 +167,14 @@ export class TeamSession {
   }
 
   attach(handlers: TeamSessionHandlers): void {
+    if (this.leavingIntentionally) {
+      return;
+    }
     this.handlers = handlers;
     if (this.latestState) {
       handlers.onState(this.latestState);
     }
-    this.room.send("request_state");
+    this.safeSend("request_state");
   }
 
   detach(): void {
@@ -178,18 +182,21 @@ export class TeamSession {
   }
 
   selectCharacter(characterId: CharacterSlotId): void {
-    this.room.send("select_character", { characterId });
+    this.safeSend("select_character", { characterId });
   }
 
   toggleReady(): void {
-    this.room.send("toggle_ready");
+    this.safeSend("toggle_ready");
   }
 
   startExpedition(): void {
-    this.room.send("start_expedition");
+    this.safeSend("start_expedition");
   }
 
-  async leave(): Promise<void> {
+  leave(): Promise<void> {
+    if (this.leavePromise) {
+      return this.leavePromise;
+    }
     this.leavingIntentionally = true;
     TeamSession.clearReconnectToken();
     for (const off of this.unsubscribers) {
@@ -197,10 +204,31 @@ export class TeamSession {
     }
     this.unsubscribers.length = 0;
     this.handlers = null;
+
+    this.leavePromise = (async () => {
+      try {
+        await Promise.race([
+          Promise.resolve(this.room.leave()).catch(() => {}),
+          new Promise<void>((resolve) => {
+            globalThis.setTimeout(resolve, 900);
+          }),
+        ]);
+      } catch {
+        // Ignore already-closed or interrupted socket errors during leave
+      }
+    })();
+
+    return this.leavePromise;
+  }
+
+  private safeSend(type: string, message?: unknown): void {
+    if (this.leavingIntentionally) {
+      return;
+    }
     try {
-      await this.room.leave();
+      this.room.send(type, message);
     } catch {
-      // Ignore already-closed or interrupted socket errors during leave
+      // Ignore send errors if the WebSocket dropped mid-transition
     }
   }
 }

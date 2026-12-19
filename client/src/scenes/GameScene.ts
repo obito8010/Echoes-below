@@ -18,8 +18,6 @@ import {
 import {
   isMobileDebugHudEnabled,
   isMobileTouchUiEnabled,
-  isPortraitViewport,
-  requestLandscapeOrientationFallback,
 } from "../controls/DeviceDetection";
 import {
   KeyboardInput,
@@ -56,6 +54,7 @@ import {
   PlatformCollision,
   STANDING_BODY_SIZE,
 } from "../physics/PlatformCollision";
+import { mobileOrientationGuard } from "../ui/MobileOrientationGuard";
 import { SettingsStore } from "../ui/SettingsStore";
 import { ShopOverlay } from "../ui/ShopOverlay";
 import { WorldDiscoveryStorage } from "../levels/WorldDiscoveryStorage";
@@ -201,11 +200,11 @@ export class GameScene extends Phaser.Scene {
   private reconnectOverlayEl: HTMLDivElement | null = null;
   private reconnectBtnEl: HTMLButtonElement | null = null;
   private pauseModalEl: HTMLDivElement | null = null;
-  private rotateOverlayEl: HTMLDivElement | null = null;
   private bannerTimer: number | null = null;
   private titleCardTimer: number | null = null;
   private unsubscribeAudioSettings: (() => void) | null = null;
   private unsubscribeUiSettings: (() => void) | null = null;
+  private unsubscribeOrientationGuard: (() => void) | null = null;
   private isMobileUi = false;
   private isMobilePaused = false;
   private isPortraitBlocked = false;
@@ -290,7 +289,7 @@ export class GameScene extends Phaser.Scene {
     const isMultiplayer = Boolean(this.teamSession && this.expeditionData);
     this.isMobileUi = isMobileTouchUiEnabled();
     this.isMobilePaused = false;
-    this.isPortraitBlocked = this.isMobileUi && isPortraitViewport();
+    this.isPortraitBlocked = mobileOrientationGuard.sync();
     this.isExitingToMenu = false;
     this.createHud("Loading...", isMultiplayer);
     if (this.isMobileUi) {
@@ -305,6 +304,10 @@ export class GameScene extends Phaser.Scene {
       onClose: () => this.shopOverlay?.close(),
     });
     this.unsubscribeUiSettings = SettingsStore.subscribe(() => {
+      this.isMobileUi = isMobileTouchUiEnabled();
+      this.syncResponsiveUiState();
+    });
+    this.unsubscribeOrientationGuard = mobileOrientationGuard.subscribe(() => {
       this.syncResponsiveUiState();
     });
     if (typeof window !== "undefined") {
@@ -2660,10 +2663,16 @@ export class GameScene extends Phaser.Scene {
   }
 
   private syncResponsiveUiState(): void {
-    const portrait = this.isMobileUi && isPortraitViewport();
+    const portrait = mobileOrientationGuard.sync();
     this.isPortraitBlocked = portrait;
-    if (this.rotateOverlayEl) {
-      this.rotateOverlayEl.hidden = !portrait;
+
+    if (!this.gameplaySync && this.physics?.world) {
+      const shouldPausePhysics = this.isMobilePaused || portrait;
+      if (shouldPausePhysics && !this.physics.world.isPaused) {
+        this.physics.world.pause();
+      } else if (!shouldPausePhysics && this.physics.world.isPaused) {
+        this.physics.world.resume();
+      }
     }
 
     if (this.touchInput) {
@@ -2837,24 +2846,6 @@ export class GameScene extends Phaser.Scene {
           </div>
         </section>
       </div>
-
-      <div class="echoes-rotate-overlay" data-hud="rotate-overlay" hidden>
-        <div class="echoes-rotate-card">
-          <svg class="echoes-rotate-icon" viewBox="0 0 64 64" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
-            <rect x="20" y="8" width="24" height="44" rx="4"/>
-            <line x1="28" y1="46" x2="36" y2="46"/>
-            <path d="M11 26c-2-8 3-15 10-18" stroke-width="2"/>
-            <polyline points="8 22 11 26 15 23" stroke-width="2"/>
-          </svg>
-          <h2 class="echoes-modal-title" style="margin:0;">Rotate to Landscape</h2>
-          <p class="echoes-modal-subtitle" style="margin:0;">
-            Turn your phone sideways to explore ECHOES BELOW comfortably.
-          </p>
-          <button type="button" class="echoes-btn echoes-btn-primary" data-hud="rotate-lock-btn">
-            Try Landscape View
-          </button>
-        </div>
-      </div>
     `;
   }
 
@@ -2981,7 +2972,6 @@ export class GameScene extends Phaser.Scene {
     this.reconnectOverlayEl = root.querySelector('[data-hud="reconnect-modal"]');
     this.reconnectBtnEl = root.querySelector('[data-hud="reconnect-btn"]');
     this.pauseModalEl = root.querySelector('[data-hud="pause-modal"]');
-    this.rotateOverlayEl = root.querySelector('[data-hud="rotate-overlay"]');
 
     const setPauseOpen = (open: boolean) => {
       this.isMobilePaused = open;
@@ -3031,11 +3021,6 @@ export class GameScene extends Phaser.Scene {
         this.audioModalEl.hidden = false;
         this.syncResponsiveUiState();
       }
-    });
-    root.querySelector('[data-hud="rotate-lock-btn"]')?.addEventListener("click", () => {
-      void requestLandscapeOrientationFallback().then(() => {
-        this.syncResponsiveUiState();
-      });
     });
 
     this.bindInGameAudioMixer(root);
@@ -3189,6 +3174,8 @@ export class GameScene extends Phaser.Scene {
     }
     this.unsubscribeUiSettings?.();
     this.unsubscribeUiSettings = null;
+    this.unsubscribeOrientationGuard?.();
+    this.unsubscribeOrientationGuard = null;
     this.touchInput?.destroy();
     this.touchInput = null;
     if (this.bannerTimer !== null) {
@@ -3222,7 +3209,6 @@ export class GameScene extends Phaser.Scene {
     this.hudRoot?.remove();
     this.hudRoot = null;
     this.pauseModalEl = null;
-    this.rotateOverlayEl = null;
     this.worldMapOverlay?.destroy();
     this.worldMapOverlay = null;
     this.shopOverlay?.destroy();

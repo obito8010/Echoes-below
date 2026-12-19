@@ -39,7 +39,7 @@ export function isMobileTouchUiEnabled(): boolean {
   const mobileUa =
     typeof navigator !== "undefined" && MOBILE_UA_REGEX.test(navigator.userAgent);
 
-  if (coarsePrimary && hasTouch && longSide <= 1280) {
+  if (coarsePrimary && hasTouch && longSide <= 1600) {
     return true;
   }
 
@@ -47,8 +47,8 @@ export function isMobileTouchUiEnabled(): boolean {
     return true;
   }
 
-  // Fallback for touch-emulated / mobile viewports that expose ontouchstart
-  if (hasTouch && !finePrimary && shortSide <= 580 && longSide <= 1100) {
+  // Fallback for touch-emulated / mobile / tablet viewports without fine pointer
+  if (hasTouch && !finePrimary && shortSide <= 900 && longSide <= 1600) {
     return true;
   }
 
@@ -85,23 +85,15 @@ export function isMobileDebugHudEnabled(): boolean {
 }
 
 /**
- * Attempts Screen Orientation API landscape lock silently on user gesture
- * without forcing fullscreen. Never throws when unsupported.
+ * Attempts fullscreen-assisted Screen Orientation API landscape lock on user
+ * gesture when running on a mobile/tablet touch device. Never throws when
+ * unsupported (e.g. iOS Safari or non-fullscreen contexts).
  */
 export async function tryPreferLandscapeOrientation(): Promise<void> {
   if (typeof window === "undefined" || !isMobileTouchUiEnabled()) {
     return;
   }
-  try {
-    const orientation = window.screen?.orientation as
-      | (ScreenOrientation & { lock?: (mode: string) => Promise<void> })
-      | undefined;
-    if (orientation && typeof orientation.lock === "function") {
-      await orientation.lock("landscape").catch(() => {});
-    }
-  } catch {
-    // Graceful fallback: portrait prompt remains active if browser disallows lock
-  }
+  await requestLandscapeOrientationFallback();
 }
 
 /**
