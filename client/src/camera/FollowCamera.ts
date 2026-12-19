@@ -1,4 +1,5 @@
 import Phaser from "phaser";
+import { isMobileTouchUiEnabled } from "../controls/DeviceDetection";
 
 /**
  * Smooth side-scrolling camera controller bounded to the current level,
@@ -9,6 +10,7 @@ export class FollowCamera {
   private currentTarget: Phaser.GameObjects.GameObject | null = null;
   private lookAheadX = 0;
   private lookAheadY = 0;
+  private baseZoom = 1;
   private entranceTween: Phaser.Tweens.Tween | null = null;
 
   constructor(
@@ -19,6 +21,18 @@ export class FollowCamera {
     this.camera = scene.cameras.main;
     this.camera.setBounds(0, 0, worldWidth, worldHeight);
     this.camera.setDeadzone(64, 42);
+    this.baseZoom = this.computeBaseZoom(
+      scene.scale.width || window.innerWidth,
+      scene.scale.height || window.innerHeight
+    );
+    this.camera.setZoom(this.baseZoom);
+  }
+
+  private computeBaseZoom(width: number, height: number): number {
+    if (!isMobileTouchUiEnabled() || width < height) {
+      return 1;
+    }
+    return Phaser.Math.Clamp(height / 500, 0.75, 1);
   }
 
   setBounds(worldWidth: number, worldHeight: number): void {
@@ -55,10 +69,10 @@ export class FollowCamera {
 
   playEntranceFraming(): void {
     this.entranceTween?.stop();
-    this.camera.setZoom(1.045);
+    this.camera.setZoom(this.baseZoom * 1.045);
     this.entranceTween = this.scene.tweens.add({
       targets: this.camera,
-      zoom: 1,
+      zoom: this.baseZoom,
       duration: 580,
       ease: "Sine.easeOut",
     });
@@ -66,6 +80,10 @@ export class FollowCamera {
 
   handleResize(width: number, height: number): void {
     this.camera.setSize(width, height);
+    this.baseZoom = this.computeBaseZoom(width, height);
+    if (!this.entranceTween?.isPlaying()) {
+      this.camera.setZoom(this.baseZoom);
+    }
     if (this.currentTarget) {
       this.camera.startFollow(this.currentTarget, false, 0.09, 0.12);
     }

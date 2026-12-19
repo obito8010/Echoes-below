@@ -15,7 +15,18 @@ import {
   spawnEchoClawSlashFX,
   spawnHeadPatSparkle,
 } from "../combat/EchoClawFX";
-import { KeyboardInput, type SingleCharacterControls } from "../controls/KeyboardInput";
+import {
+  isMobileDebugHudEnabled,
+  isMobileTouchUiEnabled,
+  isPortraitViewport,
+  requestLandscapeOrientationFallback,
+} from "../controls/DeviceDetection";
+import {
+  KeyboardInput,
+  type ExtendedControlsSnapshot,
+  type SingleCharacterControls,
+} from "../controls/KeyboardInput";
+import { TouchInputController } from "../controls/TouchInputController";
 import { spawnPebbleArcVisual, spawnSoundWaveVisual } from "../enemies/ListenerView";
 import type { RectBounds, RoomBlueprint, WaterZoneSpec } from "../levels/LevelTypes";
 import { RoomManager, type LoadedRoom } from "../levels/RoomManager";
@@ -189,9 +200,19 @@ export class GameScene extends Phaser.Scene {
   private audioModalEl: HTMLDivElement | null = null;
   private reconnectOverlayEl: HTMLDivElement | null = null;
   private reconnectBtnEl: HTMLButtonElement | null = null;
+  private pauseModalEl: HTMLDivElement | null = null;
+  private rotateOverlayEl: HTMLDivElement | null = null;
   private bannerTimer: number | null = null;
   private titleCardTimer: number | null = null;
   private unsubscribeAudioSettings: (() => void) | null = null;
+  private unsubscribeUiSettings: (() => void) | null = null;
+  private isMobileUi = false;
+  private isMobilePaused = false;
+  private isPortraitBlocked = false;
+  private touchInput: TouchInputController | null = null;
+  private readonly onViewportChange = (): void => {
+    this.syncResponsiveUiState();
+  };
 
   constructor() {
     super({ key: "GameScene" });
@@ -266,7 +287,13 @@ export class GameScene extends Phaser.Scene {
     );
 
     const isMultiplayer = Boolean(this.teamSession && this.expeditionData);
+    this.isMobileUi = isMobileTouchUiEnabled();
+    this.isMobilePaused = false;
+    this.isPortraitBlocked = this.isMobileUi && isPortraitViewport();
     this.createHud("Loading...", isMultiplayer);
+    if (this.isMobileUi) {
+      this.touchInput = new TouchInputController(document.body);
+    }
     this.worldMapOverlay = new WorldMapOverlay(() => {
       this.worldMapOverlay?.setOpen(false);
     });
@@ -275,6 +302,14 @@ export class GameScene extends Phaser.Scene {
       onPurchase: (itemId) => this.handleShopPurchase(itemId),
       onClose: () => this.shopOverlay?.close(),
     });
+    this.unsubscribeUiSettings = SettingsStore.subscribe(() => {
+      this.syncResponsiveUiState();
+    });
+    if (typeof window !== "undefined") {
+      window.addEventListener("orientationchange", this.onViewportChange);
+      window.addEventListener("resize", this.onViewportChange);
+    }
+    this.syncResponsiveUiState();
 
     void this.initializeWorld(isMultiplayer);
 
@@ -353,6 +388,8 @@ export class GameScene extends Phaser.Scene {
     if (this.localTransitionLockMs > 0) {
       this.localTransitionLockMs = Math.max(0, this.localTransitionLockMs - delta);
     }
+
+    this.syncResponsiveUiState();
 
     if (this.gameplaySync) {
       this.updateMultiplayerFrame(delta, activeRoom);
@@ -815,7 +852,9 @@ export class GameScene extends Phaser.Scene {
     }
 
     const bp = activeRoom.blueprint;
-    const rawControls = this.keyboardInput.readAll();
+    const rawKeyboard = this.keyboardInput.readAll();
+    const rawTouch = this.touchInput ? this.touchInput.consumeSnapshot() : null;
+    const rawControls = this.mergeExtendedWithTouch(rawKeyboard, rawTouch);
     const shopWasOpen = Boolean(this.shopOverlay?.isOpen());
     if (shopWasOpen && rawControls.mapClosePressed) {
       this.shopOverlay?.close();
@@ -826,7 +865,11 @@ export class GameScene extends Phaser.Scene {
       }
     }
     const modalOpen =
-      Boolean(this.worldMapOverlay?.isOpen()) || Boolean(this.shopOverlay?.isOpen());
+      Boolean(this.worldMapOverlay?.isOpen()) ||
+      Boolean(this.shopOverlay?.isOpen()) ||
+      this.isMobilePaused ||
+      this.isPortraitBlocked ||
+      Boolean(this.audioModalEl && !this.audioModalEl.hidden);
     const controls = modalOpen
       ? {
           movement: IDLE_INPUT,
@@ -1096,9 +1139,11 @@ export class GameScene extends Phaser.Scene {
     }
 
     const useDualKeyboard = SettingsStore.get().localTestDualControls;
+    const rawTouch = this.touchInput ? this.touchInput.consumeSnapshot() : null;
 
     if (useDualKeyboard && this.soloSecondaryActor) {
       const dual = this.keyboardInput.readLocalTwoPlayer();
+      const mergedP1 = this.mergeCharacterControls(dual.player1, rawTouch);
       const shopWasOpen = Boolean(this.shopOverlay?.isOpen());
       if (shopWasOpen && dual.mapClosePressed) {
         this.shopOverlay?.close();
@@ -1109,7 +1154,11 @@ export class GameScene extends Phaser.Scene {
         }
       }
       const mapOpen =
-        Boolean(this.worldMapOverlay?.isOpen()) || Boolean(this.shopOverlay?.isOpen());
+        Boolean(this.worldMapOverlay?.isOpen()) ||
+        Boolean(this.shopOverlay?.isOpen()) ||
+        this.isMobilePaused ||
+        this.isPortraitBlocked ||
+        Boolean(this.audioModalEl && !this.audioModalEl.hidden);
       const idleChar: SingleCharacterControls = {
         movement: IDLE_INPUT,
         verticalMove: 0,
@@ -1134,7 +1183,7 @@ export class GameScene extends Phaser.Scene {
           delta,
           this.localActor,
           this.soloSecondaryActor,
-          dual.player1,
+          mergedP1,
           dual.player2,
           activeRoom.blueprint
         );
@@ -1142,7 +1191,7 @@ export class GameScene extends Phaser.Scene {
 
       const p1Anim = this.stepLocalControlledActor(
         this.localActor,
-        mapOpen ? idleChar : dual.player1,
+        mapOpen ? idleChar : mergedP1,
         delta,
         activeRoom,
         false,
@@ -1165,7 +1214,8 @@ export class GameScene extends Phaser.Scene {
       return;
     }
 
-    const rawControls = this.keyboardInput.readAll();
+    const rawKeyboard = this.keyboardInput.readAll();
+    const rawControls = this.mergeExtendedWithTouch(rawKeyboard, rawTouch);
     const shopWasOpen = Boolean(this.shopOverlay?.isOpen());
     if (shopWasOpen && rawControls.mapClosePressed) {
       this.shopOverlay?.close();
@@ -1176,7 +1226,11 @@ export class GameScene extends Phaser.Scene {
       }
     }
     const mapOpen =
-      Boolean(this.worldMapOverlay?.isOpen()) || Boolean(this.shopOverlay?.isOpen());
+      Boolean(this.worldMapOverlay?.isOpen()) ||
+      Boolean(this.shopOverlay?.isOpen()) ||
+      this.isMobilePaused ||
+      this.isPortraitBlocked ||
+      Boolean(this.audioModalEl && !this.audioModalEl.hidden);
     const controls = mapOpen
       ? {
           movement: IDLE_INPUT,
@@ -2550,30 +2604,84 @@ export class GameScene extends Phaser.Scene {
     );
   }
 
-  private createHud(title: string, isMultiplayer: boolean): void {
-    const root = document.createElement("div");
-    root.style.position = "fixed";
-    root.style.inset = "0";
-    root.style.pointerEvents = "none";
-    root.style.zIndex = "25";
-    root.style.padding = "14px 16px";
-    root.style.display = "flex";
-    root.style.flexDirection = "column";
-    root.style.justifyContent = "space-between";
-    root.style.fontFamily = 'system-ui, -apple-system, "Segoe UI", sans-serif';
+  private mergeCharacterControls(
+    base: SingleCharacterControls,
+    touch: SingleCharacterControls | null
+  ): SingleCharacterControls {
+    if (!touch) {
+      return base;
+    }
+    const jumpHeld = base.movement.jumpHeld || touch.movement.jumpHeld;
+    return {
+      movement: {
+        moveX: touch.movement.moveX !== 0 ? touch.movement.moveX : base.movement.moveX,
+        verticalMove:
+          touch.movement.verticalMove !== 0
+            ? touch.movement.verticalMove
+            : base.movement.verticalMove,
+        jumpPressed: base.movement.jumpPressed || touch.movement.jumpPressed,
+        jumpHeld,
+        jumpJustReleased:
+          (base.movement.jumpJustReleased || touch.movement.jumpJustReleased) &&
+          !jumpHeld,
+        speedMultiplier:
+          touch.movement.moveX !== 0
+            ? touch.movement.speedMultiplier
+            : base.movement.speedMultiplier,
+      },
+      verticalMove: touch.verticalMove !== 0 ? touch.verticalMove : base.verticalMove,
+      crouchHeld: base.crouchHeld || touch.crouchHeld,
+      jumpOffClimbPressed:
+        Boolean(base.jumpOffClimbPressed) || Boolean(touch.jumpOffClimbPressed),
+      interactPressed: base.interactPressed || touch.interactPressed,
+      attackPressed: Boolean(base.attackPressed) || Boolean(touch.attackPressed),
+    };
+  }
 
-    const partnerPill = isMultiplayer
-      ? `<div class="echoes-status-pill"><span class="echoes-status-value" data-hud="partner">Partner: Connected</span></div>
-         <div class="echoes-status-pill"><span>Listener:</span><span class="echoes-status-value" style="font-family:monospace;" data-hud="listener">sleeping</span></div>`
-      : "";
+  private mergeExtendedWithTouch(
+    base: ExtendedControlsSnapshot,
+    touch: SingleCharacterControls | null
+  ): ExtendedControlsSnapshot {
+    if (!touch) {
+      return base;
+    }
+    const merged = this.mergeCharacterControls(base, touch);
+    return {
+      ...base,
+      movement: merged.movement,
+      verticalMove: merged.verticalMove,
+      crouchHeld: merged.crouchHeld,
+      jumpOffClimbPressed: Boolean(merged.jumpOffClimbPressed),
+      interactPressed: merged.interactPressed,
+      attackPressed: Boolean(merged.attackPressed),
+    };
+  }
 
-    const controlsText = isMultiplayer
-      ? "A/D: Move &bull; W/Space: Jump &bull; S/Down: Crawl &bull; Q/J/X: Echo Claw &bull; E: Interact &bull; F: Pebble &bull; M: Map"
-      : SettingsStore.get().localTestDualControls
-      ? "LOCAL 2P TEST &bull; P1: A/D/W/S + Q Attack &bull; P2: H/K/U/J + O Attack &bull; Tab: Camera &bull; M: Map"
-      : "A/D: Move &bull; W/Space: Jump &bull; S: Crawl &bull; Q/J/X: Echo Claw &bull; E: Interact &bull; H: Hurt &bull; Tab: Switch &bull; M: Map";
+  private syncResponsiveUiState(): void {
+    const portrait = this.isMobileUi && isPortraitViewport();
+    this.isPortraitBlocked = portrait;
+    if (this.rotateOverlayEl) {
+      this.rotateOverlayEl.hidden = !portrait;
+    }
 
-    root.innerHTML = `
+    if (this.touchInput) {
+      const modalOpen =
+        Boolean(this.worldMapOverlay?.isOpen()) ||
+        Boolean(this.shopOverlay?.isOpen()) ||
+        this.isMobilePaused ||
+        portrait ||
+        Boolean(this.audioModalEl && !this.audioModalEl.hidden) ||
+        Boolean(this.reconnectOverlayEl && !this.reconnectOverlayEl.hidden);
+      this.touchInput.setVisible(isMobileTouchUiEnabled() && !modalOpen);
+    }
+  }
+
+  private buildDesktopHudMarkup(
+    title: string,
+    partnerPill: string,
+    controlsText: string
+  ): string {
+    return `
       <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;flex-wrap:wrap;">
         <div style="display:flex;gap:8px;flex-wrap:wrap;pointer-events:auto;align-items:center;">
           <div class="echoes-status-pill" style="gap:8px;padding:6px 12px;" title="Shared Team Hearts">
@@ -2632,6 +2740,154 @@ export class GameScene extends Phaser.Scene {
           ${controlsText}
         </div>
       </div>
+    `;
+  }
+
+  private buildMobileHudMarkup(
+    title: string,
+    partnerPill: string,
+    debugEnabled: boolean
+  ): string {
+    return `
+      <div class="echoes-mobile-topbar" data-testid="mobile-hud-topbar">
+        <div class="echoes-mobile-left-col">
+          <div class="echoes-mobile-pill" style="gap:7px;" title="Shared Team Hearts & Echo">
+            <div data-hud="hearts" style="display:flex;gap:3px;align-items:center;font-size:13px;line-height:1;"></div>
+            <div style="width:1px;height:12px;background:rgba(148,163,184,0.28);"></div>
+            <div style="display:flex;align-items:center;gap:5px;">
+              <span style="font-size:10px;font-weight:600;letter-spacing:0.08em;color:#7ee8ef;">ECHO</span>
+              <div style="width:52px;height:6px;border-radius:99px;background:rgba(7,16,22,0.88);border:1px solid rgba(103,232,249,0.42);overflow:hidden;">
+                <div data-hud="echo-fill" style="width:0%;height:100%;background:linear-gradient(90deg,#f59e0b,#67e8f9);transition:width 140ms ease;"></div>
+              </div>
+              <span data-hud="echo-val" style="font-size:10px;font-family:monospace;color:#d6edf2;">0%</span>
+            </div>
+            <span data-hud="dev-invuln-badge" hidden style="font-size:9px;padding:1px 5px;border-radius:99px;background:rgba(245,158,11,0.2);color:#fbbf24;border:1px solid rgba(251,191,36,0.5);">DEV</span>
+          </div>
+
+          <div class="echoes-mobile-pill" style="gap:6px;" title="Echo Shards Discovered">
+            <span style="color:#fbbf24;text-shadow:0 0 6px rgba(251,191,36,0.45);">&#9670;</span>
+            <span class="echoes-status-value" style="font-family:monospace;font-size:11px;color:#fef3c7;" data-hud="shards">Echo Shards: 0 / 3</span>
+          </div>
+
+          <div class="echoes-mobile-debug-row" data-hud="debug-row" ${debugEnabled ? "" : "hidden"}>
+            <div class="echoes-mobile-pill">
+              <span>Anim:</span>
+              <span class="echoes-status-value" style="font-family:monospace;" data-hud="anim">idle</span>
+            </div>
+            <div class="echoes-mobile-pill">
+              <span>Co-op:</span>
+              <span class="echoes-status-value" style="font-family:monospace;" data-hud="headpat-diag">idle</span>
+            </div>
+            ${partnerPill}
+          </div>
+        </div>
+
+        <div class="echoes-mobile-center-col">
+          <div class="echoes-mobile-pill echoes-mobile-area-pill">
+            <span class="echoes-status-dot is-connected"></span>
+            <span class="echoes-status-value" data-hud="title">${title}</span>
+          </div>
+        </div>
+
+        <div class="echoes-mobile-right-col">
+          <button type="button" class="echoes-mobile-icon-btn" data-hud="map-btn" aria-label="Open World Map">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <polygon points="3 6 9 3 15 6 21 3 21 18 15 21 9 18 3 21 3 6"/>
+              <line x1="9" y1="3" x2="9" y2="18"/>
+              <line x1="15" y1="6" x2="15" y2="21"/>
+            </svg>
+          </button>
+          <button type="button" class="echoes-mobile-icon-btn" data-hud="audio-btn" aria-label="Open Audio Settings">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/>
+              <path d="M15.54 8.46a5 5 0 0 1 0 7.07"/>
+              <path d="M19.07 4.93a10 10 0 0 1 0 14.14"/>
+            </svg>
+          </button>
+          <button type="button" class="echoes-mobile-icon-btn" data-hud="pause-btn" aria-label="Pause Game">
+            <svg viewBox="0 0 24 24" fill="currentColor">
+              <rect x="7" y="5" width="3.5" height="14" rx="1"/>
+              <rect x="13.5" y="5" width="3.5" height="14" rx="1"/>
+            </svg>
+          </button>
+        </div>
+      </div>
+
+      <div style="position:fixed;top:22%;left:50%;transform:translateX(-50%);pointer-events:none;text-align:center;opacity:0;transition:opacity 420ms ease;" data-hud="title-card">
+        <div style="font-size:10px;letter-spacing:0.26em;text-transform:uppercase;color:rgba(153,246,228,0.72);margin-bottom:4px;">Location Discovered</div>
+        <div style="font-size:20px;font-weight:600;letter-spacing:0.14em;color:#e6feff;text-shadow:0 2px 16px rgba(4,12,18,0.9);" data-hud="title-card-text"></div>
+      </div>
+
+      <div class="echoes-mobile-bottom-notices">
+        <div class="echoes-status-pill" data-hud="prompt" hidden style="display:none;border-color:rgba(103,232,249,0.62);color:#ccf6fb;"></div>
+        <div class="echoes-status-pill" data-hud="banner" hidden style="display:none;border-color:rgba(94,234,212,0.75);color:#e6feff;"></div>
+      </div>
+
+      <div class="echoes-modal-backdrop" data-hud="pause-modal" hidden style="pointer-events:auto;">
+        <section class="echoes-modal echoes-mobile-pause-card" style="text-align:center;">
+          <h2 class="echoes-modal-title">Paused</h2>
+          <p class="echoes-modal-subtitle">ECHOES BELOW</p>
+          <div class="echoes-mobile-pause-actions">
+            <button type="button" class="echoes-btn echoes-btn-primary" data-hud="pause-resume">Resume</button>
+            <button type="button" class="echoes-btn echoes-btn-secondary" data-hud="pause-map">World Map</button>
+            <button type="button" class="echoes-btn echoes-btn-secondary" data-hud="pause-audio">Audio Mixer</button>
+            <button type="button" class="echoes-btn echoes-btn-secondary" data-hud="menu">Leave Match</button>
+          </div>
+        </section>
+      </div>
+
+      <div class="echoes-rotate-overlay" data-hud="rotate-overlay" hidden>
+        <div class="echoes-rotate-card">
+          <svg class="echoes-rotate-icon" viewBox="0 0 64 64" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="20" y="8" width="24" height="44" rx="4"/>
+            <line x1="28" y1="46" x2="36" y2="46"/>
+            <path d="M11 26c-2-8 3-15 10-18" stroke-width="2"/>
+            <polyline points="8 22 11 26 15 23" stroke-width="2"/>
+          </svg>
+          <h2 class="echoes-modal-title" style="margin:0;">Rotate to Landscape</h2>
+          <p class="echoes-modal-subtitle" style="margin:0;">
+            Turn your phone sideways to explore ECHOES BELOW comfortably.
+          </p>
+          <button type="button" class="echoes-btn echoes-btn-primary" data-hud="rotate-lock-btn">
+            Try Landscape View
+          </button>
+        </div>
+      </div>
+    `;
+  }
+
+  private createHud(title: string, isMultiplayer: boolean): void {
+    const root = document.createElement("div");
+    root.style.position = "fixed";
+    root.style.inset = "0";
+    root.style.pointerEvents = "none";
+    root.style.zIndex = "25";
+    root.style.padding = "14px 16px";
+    root.style.display = "flex";
+    root.style.flexDirection = "column";
+    root.style.justifyContent = "space-between";
+    root.style.fontFamily = 'system-ui, -apple-system, "Segoe UI", sans-serif';
+    if (this.isMobileUi) {
+      root.className = "echoes-hud--mobile";
+    }
+
+    const partnerPill = isMultiplayer
+      ? `<div class="${this.isMobileUi ? "echoes-mobile-pill" : "echoes-status-pill"}"><span class="echoes-status-value" data-hud="partner">Partner: Connected</span></div>
+         <div class="${this.isMobileUi ? "echoes-mobile-pill" : "echoes-status-pill"}"><span>Listener:</span><span class="echoes-status-value" style="font-family:monospace;" data-hud="listener">sleeping</span></div>`
+      : "";
+
+    const controlsText = isMultiplayer
+      ? "A/D: Move &bull; W/Space: Jump &bull; S/Down: Crawl &bull; Q/J/X: Echo Claw &bull; E: Interact &bull; F: Pebble &bull; M: Map"
+      : SettingsStore.get().localTestDualControls
+      ? "LOCAL 2P TEST &bull; P1: A/D/W/S + Q Attack &bull; P2: H/K/U/J + O Attack &bull; Tab: Camera &bull; M: Map"
+      : "A/D: Move &bull; W/Space: Jump &bull; S: Crawl &bull; Q/J/X: Echo Claw &bull; E: Interact &bull; H: Hurt &bull; Tab: Switch &bull; M: Map";
+
+    const mainMarkup = this.isMobileUi
+      ? this.buildMobileHudMarkup(title, partnerPill, isMobileDebugHudEnabled())
+      : this.buildDesktopHudMarkup(title, partnerPill, controlsText);
+
+    root.innerHTML = `
+      ${mainMarkup}
 
       <div class="echoes-modal-backdrop" data-hud="audio-modal" hidden>
         <section class="echoes-modal">
@@ -2722,20 +2978,64 @@ export class GameScene extends Phaser.Scene {
     this.audioModalEl = root.querySelector('[data-hud="audio-modal"]');
     this.reconnectOverlayEl = root.querySelector('[data-hud="reconnect-modal"]');
     this.reconnectBtnEl = root.querySelector('[data-hud="reconnect-btn"]');
+    this.pauseModalEl = root.querySelector('[data-hud="pause-modal"]');
+    this.rotateOverlayEl = root.querySelector('[data-hud="rotate-overlay"]');
+
+    const setPauseOpen = (open: boolean) => {
+      this.isMobilePaused = open;
+      if (this.pauseModalEl) {
+        this.pauseModalEl.hidden = !open;
+      }
+      if (!this.gameplaySync && this.physics?.world) {
+        if (open) {
+          this.physics.world.pause();
+        } else {
+          this.physics.world.resume();
+        }
+      }
+      this.syncResponsiveUiState();
+    };
 
     root.querySelector('[data-hud="map-btn"]')?.addEventListener("click", () => {
       this.toggleWorldMap();
+      this.syncResponsiveUiState();
     });
     root.querySelector('[data-hud="audio-btn"]')?.addEventListener("click", () => {
       if (this.audioModalEl) {
         this.audioModalEl.hidden = false;
+        this.syncResponsiveUiState();
       }
     });
     root.querySelector('[data-hud="audio-close"]')?.addEventListener("click", () => {
       if (this.audioModalEl) {
         this.audioModalEl.hidden = true;
+        this.syncResponsiveUiState();
       }
     });
+    root.querySelector('[data-hud="pause-btn"]')?.addEventListener("click", () => {
+      setPauseOpen(!this.isMobilePaused);
+    });
+    root.querySelector('[data-hud="pause-resume"]')?.addEventListener("click", () => {
+      setPauseOpen(false);
+    });
+    root.querySelector('[data-hud="pause-map"]')?.addEventListener("click", () => {
+      setPauseOpen(false);
+      this.toggleWorldMap();
+      this.syncResponsiveUiState();
+    });
+    root.querySelector('[data-hud="pause-audio"]')?.addEventListener("click", () => {
+      setPauseOpen(false);
+      if (this.audioModalEl) {
+        this.audioModalEl.hidden = false;
+        this.syncResponsiveUiState();
+      }
+    });
+    root.querySelector('[data-hud="rotate-lock-btn"]')?.addEventListener("click", () => {
+      void requestLandscapeOrientationFallback().then(() => {
+        this.syncResponsiveUiState();
+      });
+    });
+
     this.bindInGameAudioMixer(root);
     this.updateVitalsHud();
 
@@ -2855,10 +3155,22 @@ export class GameScene extends Phaser.Scene {
 
   private handleResize(gameSize: Phaser.Structs.Size): void {
     this.followCamera?.handleResize(gameSize.width, gameSize.height);
+    this.syncResponsiveUiState();
   }
 
   private cleanup(): void {
     this.scale.off("resize", this.handleResize, this);
+    if (this.physics?.world && this.physics.world.isPaused) {
+      this.physics.world.resume();
+    }
+    if (typeof window !== "undefined") {
+      window.removeEventListener("orientationchange", this.onViewportChange);
+      window.removeEventListener("resize", this.onViewportChange);
+    }
+    this.unsubscribeUiSettings?.();
+    this.unsubscribeUiSettings = null;
+    this.touchInput?.destroy();
+    this.touchInput = null;
     if (this.bannerTimer !== null) {
       window.clearTimeout(this.bannerTimer);
       this.bannerTimer = null;
@@ -2889,6 +3201,8 @@ export class GameScene extends Phaser.Scene {
 
     this.hudRoot?.remove();
     this.hudRoot = null;
+    this.pauseModalEl = null;
+    this.rotateOverlayEl = null;
     this.worldMapOverlay?.destroy();
     this.worldMapOverlay = null;
     this.shopOverlay?.destroy();
