@@ -255,6 +255,12 @@ export class LobbyView {
       this.joinErrorBanner.hidden = true;
     });
 
+    this.codeInput.addEventListener("focus", () => {
+      window.setTimeout(() => {
+        this.codeInput.scrollIntoView({ block: "center", behavior: "smooth" });
+      }, 180);
+    });
+
     this.codeForm.addEventListener("submit", (event) => {
       event.preventDefault();
       void this.handleJoinSubmit();

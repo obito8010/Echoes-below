@@ -80,7 +80,11 @@ export class FollowCamera {
 
   handleResize(width: number, height: number): void {
     this.camera.setSize(width, height);
-    this.baseZoom = this.computeBaseZoom(width, height);
+    const nextZoom = this.computeBaseZoom(width, height);
+    if (Math.abs(nextZoom - this.baseZoom) > 0.001) {
+      this.entranceTween?.stop();
+    }
+    this.baseZoom = nextZoom;
     if (!this.entranceTween?.isPlaying()) {
       this.camera.setZoom(this.baseZoom);
     }

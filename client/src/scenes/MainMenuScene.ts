@@ -1,5 +1,6 @@
 import Phaser from "phaser";
 import { SoundEngine } from "../audio/SoundEngine";
+import { tryPreferLandscapeOrientation } from "../controls/DeviceDetection";
 import { ServerConnection } from "../network/ServerConnection";
 import { MainMenuView } from "../ui/MainMenuView";
 import { SettingsStore } from "../ui/SettingsStore";
@@ -62,10 +63,12 @@ export class MainMenuScene extends Phaser.Scene {
     this.serverConnection = new ServerConnection();
     this.menuView = new MainMenuView({
       onPlay: () => {
+        void tryPreferLandscapeOrientation();
         this.scene.start("LobbyScene");
       },
       onLocalTest: () => {
         SoundEngine.unlockFromUserGesture();
+        void tryPreferLandscapeOrientation();
         const params = new URLSearchParams(window.location.search);
         const testRoom = params.get("testRoom");
         const testSpawn = params.get("testSpawn");

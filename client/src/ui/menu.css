@@ -485,6 +485,59 @@
   }
 }
 
+/* Enable reliable vertical touch scrolling across ALL mobile portrait & landscape viewports */
+@media (pointer: coarse), (max-width: 1024px), (max-height: 700px) {
+  .echoes-overlay {
+    overflow-y: auto;
+    overflow-x: hidden;
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior: contain;
+    touch-action: pan-y;
+    pointer-events: auto;
+    justify-content: flex-start;
+    gap: 10px;
+    padding:
+      max(12px, env(safe-area-inset-top))
+      max(14px, env(safe-area-inset-right))
+      max(20px, env(safe-area-inset-bottom))
+      max(14px, env(safe-area-inset-left));
+  }
+
+  .echoes-topbar,
+  .echoes-footer {
+    flex-shrink: 0;
+  }
+
+  .echoes-footer {
+    margin-top: auto;
+    padding-bottom: max(4px, env(safe-area-inset-bottom));
+  }
+
+  .echoes-center-stage {
+    margin: auto 0;
+    flex-shrink: 0;
+    touch-action: pan-y;
+  }
+
+  .echoes-overlay .echoes-btn,
+  .echoes-overlay .echoes-lobby-option,
+  .echoes-overlay .echoes-player-card,
+  .echoes-overlay .echoes-character-card {
+    touch-action: pan-y;
+  }
+
+  .echoes-modal-backdrop {
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+    touch-action: pan-y;
+  }
+
+  .echoes-modal {
+    max-height: 90dvh;
+    touch-action: pan-y;
+  }
+}
+
 @media (max-height: 500px) and (pointer: coarse), (max-height: 460px) and (max-width: 960px) {
   .echoes-overlay {
     overflow-y: auto;

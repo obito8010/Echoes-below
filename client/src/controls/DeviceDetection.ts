@@ -85,6 +85,26 @@ export function isMobileDebugHudEnabled(): boolean {
 }
 
 /**
+ * Attempts Screen Orientation API landscape lock silently on user gesture
+ * without forcing fullscreen. Never throws when unsupported.
+ */
+export async function tryPreferLandscapeOrientation(): Promise<void> {
+  if (typeof window === "undefined" || !isMobileTouchUiEnabled()) {
+    return;
+  }
+  try {
+    const orientation = window.screen?.orientation as
+      | (ScreenOrientation & { lock?: (mode: string) => Promise<void> })
+      | undefined;
+    if (orientation && typeof orientation.lock === "function") {
+      await orientation.lock("landscape").catch(() => {});
+    }
+  } catch {
+    // Graceful fallback: portrait prompt remains active if browser disallows lock
+  }
+}
+
+/**
  * Attempts fullscreen + Screen Orientation API landscape lock on user gesture.
  * Never throws when unsupported (e.g., iOS Safari or desktop browsers).
  */
@@ -111,4 +131,91 @@ export async function requestLandscapeOrientationFallback(): Promise<void> {
   } catch {
     // Graceful fallback: portrait prompt remains active until physical rotation
   }
+}
+
+/**
+ * Keeps Phaser's RESIZE canvas strictly synchronized with the true viewport
+ * across mobile portrait-to-landscape rotations and dynamic browser bars,
+ * preventing Phaser ScaleManager's cached parentBounds bug from leaving sidebars.
+ */
+export function installViewportResizeSync(game: {
+  canvas: HTMLCanvasElement;
+  scale: {
+    width: number;
+    height: number;
+    resize: (width: number, height: number) => unknown;
+  };
+}): () => void {
+  if (typeof window === "undefined") {
+    return () => {};
+  }
+
+  const timers = new Set<number>();
+
+  const syncNow = (): void => {
+    const container = document.getElementById("game-container");
+    const rect = container?.getBoundingClientRect();
+    const targetW = Math.max(
+      1,
+      Math.round(rect && rect.width > 0 ? rect.width : window.innerWidth)
+    );
+    const targetH = Math.max(
+      1,
+      Math.round(rect && rect.height > 0 ? rect.height : window.innerHeight)
+    );
+
+    const canvas = game.canvas;
+    if (canvas) {
+      canvas.style.marginLeft = "0px";
+      canvas.style.marginTop = "0px";
+      canvas.style.width = `${targetW}px`;
+      canvas.style.height = `${targetH}px`;
+    }
+
+    if (
+      Math.round(game.scale.width) !== targetW ||
+      Math.round(game.scale.height) !== targetH ||
+      (canvas && (canvas.width !== targetW || canvas.height !== targetH))
+    ) {
+      game.scale.resize(targetW, targetH);
+    }
+  };
+
+  const scheduleSync = (): void => {
+    syncNow();
+    for (const delay of [80, 260]) {
+      const id = window.setTimeout(() => {
+        timers.delete(id);
+        syncNow();
+      }, delay);
+      timers.add(id);
+    }
+  };
+
+  window.addEventListener("resize", scheduleSync);
+  window.addEventListener("orientationchange", scheduleSync);
+  window.visualViewport?.addEventListener("resize", scheduleSync);
+  const screenOrientation = window.screen?.orientation;
+  screenOrientation?.addEventListener?.("change", scheduleSync);
+
+  let ro: ResizeObserver | null = null;
+  const containerEl = document.getElementById("game-container");
+  if (typeof ResizeObserver === "function" && containerEl) {
+    ro = new ResizeObserver(scheduleSync);
+    ro.observe(containerEl);
+  }
+
+  scheduleSync();
+
+  return () => {
+    window.removeEventListener("resize", scheduleSync);
+    window.removeEventListener("orientationchange", scheduleSync);
+    window.visualViewport?.removeEventListener("resize", scheduleSync);
+    screenOrientation?.removeEventListener?.("change", scheduleSync);
+    ro?.disconnect();
+    for (const id of timers) {
+      window.clearTimeout(id);
+    }
+    timers.clear();
+  };
 }

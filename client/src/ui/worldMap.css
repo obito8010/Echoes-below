@@ -264,7 +264,7 @@
 @media (max-width: 640px) {
   .echoes-map-panel {
     width: 98vw;
-    height: 92vh;
+    height: 92dvh;
     padding: 10px;
   }
   .echoes-map-hint-pill {
@@ -272,5 +272,29 @@
   }
   .echoes-map-legend {
     font-size: 11px;
+  }
+}
+
+@media (max-height: 500px) and (max-width: 960px) {
+  .echoes-map-panel {
+    width: min(97vw, 1220px);
+    height: 92dvh;
+    padding: 10px 12px;
+  }
+  .echoes-map-header {
+    margin-bottom: 6px;
+    gap: 8px;
+  }
+  .echoes-map-viewport {
+    min-height: 150px;
+  }
+  .echoes-map-hint-pill {
+    display: none;
+  }
+  .echoes-map-legend {
+    margin-top: 6px;
+    padding-top: 6px;
+    font-size: 11px;
+    gap: 6px 12px;
   }
 }

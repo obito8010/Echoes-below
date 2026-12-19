@@ -3,6 +3,7 @@ import type {
   TeamSlotState,
   TeamWaitingState,
 } from "../lobby/TeamSession";
+import { tryPreferLandscapeOrientation } from "../controls/DeviceDetection";
 
 export type WaitingRoomCallbacks = {
   onSelectCharacter: (characterId: CharacterSlotId) => void;
@@ -169,8 +170,12 @@ export class WaitingRoomView {
     this.charCardB.addEventListener("click", () => {
       this.callbacks.onSelectCharacter("character_b");
     });
-    this.readyBtn.addEventListener("click", callbacks.onToggleReady);
+    this.readyBtn.addEventListener("click", () => {
+      void tryPreferLandscapeOrientation();
+      callbacks.onToggleReady();
+    });
     this.startBtn.addEventListener("click", () => {
+      void tryPreferLandscapeOrientation();
       this.startBtn.disabled = true;
       callbacks.onStartExpedition();
     });
