@@ -1,11 +1,14 @@
 import Phaser from "phaser";
+import { MenuMusicManager } from "../audio/MenuMusicManager";
 import {
   TeamSession,
   type ExpeditionStartedPayload,
 } from "../lobby/TeamSession";
 import { ServerConnection } from "../network/ServerConnection";
 import { mobileOrientationGuard } from "../ui/MobileOrientationGuard";
+import { SettingsStore } from "../ui/SettingsStore";
 import { WaitingRoomView } from "../ui/WaitingRoomView";
+import { MenuBackdrop } from "./MenuBackdrop";
 
 type WaitingRoomSceneData = {
   teamSession: TeamSession;
@@ -17,8 +20,9 @@ type WaitingRoomSceneData = {
  * on unexpected drops, and launches GameScene only after both players are READY.
  */
 export class WaitingRoomScene extends Phaser.Scene {
-  private backdrop!: Phaser.GameObjects.Graphics;
+  private backdrop: MenuBackdrop | null = null;
   private view: WaitingRoomView | null = null;
+  private unsubscribeSettings: (() => void) | null = null;
   private teamSession: TeamSession | null = null;
   private transitionToGame = false;
   private isLeaving = false;
@@ -26,6 +30,11 @@ export class WaitingRoomScene extends Phaser.Scene {
 
   constructor() {
     super({ key: "WaitingRoomScene" });
+  }
+
+  preload(): void {
+    this.backdrop = new MenuBackdrop(this, "archives");
+    this.backdrop.preload();
   }
 
   create(data?: WaitingRoomSceneData): void {
@@ -36,11 +45,14 @@ export class WaitingRoomScene extends Phaser.Scene {
 
     this.transitionToGame = false;
     this.isLeaving = false;
+    MenuMusicManager.ensurePlaying();
     this.teamSession = data.teamSession;
     this.lastReconnectToken = data.teamSession.reconnectionToken;
 
-    this.backdrop = this.add.graphics();
-    this.drawBackdrop(this.scale.width, this.scale.height);
+    this.backdrop?.create(SettingsStore.get().ambientEffects);
+    this.unsubscribeSettings = SettingsStore.subscribe((settings) => {
+      this.backdrop?.setAmbientEnabled(settings.ambientEffects);
+    });
 
     this.view = new WaitingRoomView(this.teamSession.mySessionId, {
       onSelectCharacter: (characterId) => {
@@ -149,33 +161,21 @@ export class WaitingRoomScene extends Phaser.Scene {
     }
   }
 
-  private drawBackdrop(width: number, height: number): void {
-    this.backdrop.clear();
-    this.backdrop.fillGradientStyle(
-      0x04080b,
-      0x04080b,
-      0x0d2228,
-      0x08151a,
-      1
-    );
-    this.backdrop.fillRect(0, 0, width, height);
-
-    this.backdrop.fillStyle(0x16424c, 0.2);
-    this.backdrop.fillEllipse(
-      width * 0.5,
-      height * 0.48,
-      Math.max(420, width * 0.65),
-      Math.max(300, height * 0.54)
-    );
+  override update(_time: number, delta: number): void {
+    this.backdrop?.update(delta);
   }
 
   private handleResize(gameSize: Phaser.Structs.Size): void {
     this.cameras.resize(gameSize.width, gameSize.height);
-    this.drawBackdrop(gameSize.width, gameSize.height);
+    this.backdrop?.resize(gameSize.width, gameSize.height);
   }
 
   private cleanup(): void {
     this.scale.off("resize", this.handleResize, this);
+    this.unsubscribeSettings?.();
+    this.unsubscribeSettings = null;
+    this.backdrop?.destroy();
+    this.backdrop = null;
     this.view?.destroy();
     this.view = null;
 

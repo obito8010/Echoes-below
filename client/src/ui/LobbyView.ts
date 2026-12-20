@@ -3,6 +3,7 @@ import { formatTeamCode, normalizeTeamCode } from "../lobby/TeamCode";
 import type { TeamSession } from "../lobby/TeamSession";
 import type { MatchmakingService } from "../matchmaking/MatchmakingService";
 import type { PresenceSnapshot } from "../network/ServerConnection";
+import { createMenuMusicButton, type MenuMusicButtonHandle } from "./MenuMusicButton";
 import { mobileOrientationGuard } from "./MobileOrientationGuard";
 
 type LobbySubView = "select" | "join_code" | "random_queue";
@@ -46,6 +47,7 @@ export class LobbyView {
   private searchTimerHandle: number | null = null;
   private searchStartMs = 0;
   private isBusy = false;
+  private readonly musicButton: MenuMusicButtonHandle;
 
   constructor(
     private readonly lobbyService: LobbyService,
@@ -60,7 +62,7 @@ export class LobbyView {
           &larr; Back
         </button>
 
-        <div style="display:flex;gap:10px;flex-wrap:wrap;">
+        <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;" data-role="topbar-right">
           <div class="echoes-status-pill" aria-live="polite">
             <span class="echoes-status-dot is-connecting" data-role="conn-dot"></span>
             <span>Connection:</span>
@@ -94,23 +96,47 @@ export class LobbyView {
 
           <div class="echoes-lobby-options">
             <button type="button" class="echoes-lobby-option" data-role="opt-create">
-              <span class="echoes-lobby-option-title">1. CREATE TEAM</span>
-              <span class="echoes-lobby-option-desc">
-                Create a private 2-player team room with a unique shareable code.
+              <span class="echoes-lobby-option-row">
+                <span class="echoes-lobby-option-icon" aria-hidden="true">
+                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2l3 5 5 3-5 3-3 5-3-5-5-3 5-3 3-5z"/></svg>
+                </span>
+                <span class="echoes-lobby-option-body">
+                  <span class="echoes-lobby-option-title">1. CREATE TEAM</span>
+                  <span class="echoes-lobby-option-desc">
+                    Create a private 2-player team room with a unique shareable code.
+                  </span>
+                </span>
+                <span class="echoes-lobby-option-chevron" aria-hidden="true">&rsaquo;</span>
               </span>
             </button>
 
             <button type="button" class="echoes-lobby-option" data-role="opt-join">
-              <span class="echoes-lobby-option-title">2. JOIN TEAM CODE</span>
-              <span class="echoes-lobby-option-desc">
-                Enter an existing team code to join an open slot.
+              <span class="echoes-lobby-option-row">
+                <span class="echoes-lobby-option-icon" aria-hidden="true">
+                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="7.5" cy="15.5" r="4.5"/><path d="m21 2-9.6 9.6"/><path d="m15.5 7.5 3 3L22 7l-3-3"/></svg>
+                </span>
+                <span class="echoes-lobby-option-body">
+                  <span class="echoes-lobby-option-title">2. JOIN TEAM CODE</span>
+                  <span class="echoes-lobby-option-desc">
+                    Enter an existing team code to join an open slot.
+                  </span>
+                </span>
+                <span class="echoes-lobby-option-chevron" aria-hidden="true">&rsaquo;</span>
               </span>
             </button>
 
             <button type="button" class="echoes-lobby-option" data-role="opt-random">
-              <span class="echoes-lobby-option-title">3. RANDOM MATCH</span>
-              <span class="echoes-lobby-option-desc">
-                Enter the matchmaking queue and pair with another player online.
+              <span class="echoes-lobby-option-row">
+                <span class="echoes-lobby-option-icon" aria-hidden="true">
+                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"/></svg>
+                </span>
+                <span class="echoes-lobby-option-body">
+                  <span class="echoes-lobby-option-title">3. RANDOM MATCH</span>
+                  <span class="echoes-lobby-option-desc">
+                    Enter the matchmaking queue and pair with another player online.
+                  </span>
+                </span>
+                <span class="echoes-lobby-option-chevron" aria-hidden="true">&rsaquo;</span>
               </span>
             </button>
           </div>
@@ -174,6 +200,11 @@ export class LobbyView {
 
     document.body.appendChild(this.root);
 
+    this.musicButton = createMenuMusicButton();
+    this.require<HTMLDivElement>('[data-role="topbar-right"]').appendChild(
+      this.musicButton.element
+    );
+
     this.connectionDot = this.require('[data-role="conn-dot"]');
     this.connectionLabel = this.require('[data-role="conn-label"]');
     this.retryButton = this.require('[data-role="retry-btn"]');
@@ -210,6 +241,7 @@ export class LobbyView {
   }
 
   destroy(): void {
+    this.musicButton.destroy();
     this.stopSearchTimer();
     this.root.remove();
   }

@@ -16,7 +16,7 @@ const STORAGE_KEY = "echoes_below_settings_v1";
 
 const DEFAULT_SETTINGS: GameSettings = {
   masterVolume: 75,
-  musicVolume: 70,
+  musicVolume: 22,
   sfxVolume: 85,
   ambienceVolume: 75,
   muted: false,

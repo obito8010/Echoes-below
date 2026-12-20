@@ -3,7 +3,11 @@ import type {
   TeamSlotState,
   TeamWaitingState,
 } from "../lobby/TeamSession";
+import { createMenuMusicButton, type MenuMusicButtonHandle } from "./MenuMusicButton";
 import { mobileOrientationGuard } from "./MobileOrientationGuard";
+
+/** Temporarily hide character-design picker until custom portraits are ready. */
+const SHOW_CHARACTER_SELECTION = false;
 
 export type WaitingRoomCallbacks = {
   onSelectCharacter: (characterId: CharacterSlotId) => void;
@@ -55,6 +59,8 @@ export class WaitingRoomView {
   private noticeTimer: number | null = null;
   private currentCode = "";
   private isLeaving = false;
+  private prevSlotSignatures: string[] = [];
+  private readonly musicButton: MenuMusicButtonHandle;
 
   constructor(
     private readonly mySessionId: string,
@@ -68,7 +74,7 @@ export class WaitingRoomView {
           &larr; Leave Team
         </button>
 
-        <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;">
+        <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;" data-role="topbar-right">
           <div class="echoes-status-pill" data-role="code-pill" hidden>
             <span>Team Code:</span>
             <span class="echoes-status-value" style="font-family:monospace;letter-spacing:0.12em;" data-role="code-val">----</span>
@@ -102,7 +108,7 @@ export class WaitingRoomView {
 
         <section class="echoes-waiting-grid" data-role="slots-grid" aria-label="Player Slots"></section>
 
-        <section class="echoes-character-picker" aria-label="Character Selection">
+        <section class="echoes-character-picker" aria-label="Character Selection"${SHOW_CHARACTER_SELECTION ? "" : " hidden"}>
           <span class="echoes-section-label">Choose Playable Character (Temporary Portraits)</span>
           <div class="echoes-character-options">
             <button type="button" class="echoes-character-card" data-char="character_a">
@@ -144,6 +150,11 @@ export class WaitingRoomView {
     `;
 
     document.body.appendChild(this.root);
+
+    this.musicButton = createMenuMusicButton();
+    this.require<HTMLDivElement>('[data-role="topbar-right"]').appendChild(
+      this.musicButton.element
+    );
 
     this.codePill = this.require('[data-role="code-pill"]');
     this.codeValue = this.require('[data-role="code-val"]');
@@ -234,8 +245,22 @@ export class WaitingRoomView {
       this.waitingBanner.classList.add("is-ready");
     }
 
+    const nextSignatures = state.players.map(
+      (s) => `${s.sessionId}|${s.connected}|${s.reconnecting}|${s.characterId}|${s.ready}`
+    );
+    const changedIndices = new Set<number>();
+    nextSignatures.forEach((sig, idx) => {
+      if (
+        this.prevSlotSignatures[idx] !== undefined &&
+        this.prevSlotSignatures[idx] !== sig
+      ) {
+        changedIndices.add(idx);
+      }
+    });
+    this.prevSlotSignatures = nextSignatures;
+
     this.slotsGrid.innerHTML = state.players
-      .map((slot) => this.renderSlotCard(slot))
+      .map((slot, idx) => this.renderSlotCard(slot, changedIndices.has(idx)))
       .join("");
 
     const me = state.players.find((p) => p.sessionId === this.mySessionId);
@@ -316,6 +341,7 @@ export class WaitingRoomView {
   }
 
   destroy(): void {
+    this.musicButton.destroy();
     if (this.copyResetTimer !== null) {
       window.clearTimeout(this.copyResetTimer);
     }
@@ -325,13 +351,14 @@ export class WaitingRoomView {
     this.root.remove();
   }
 
-  private renderSlotCard(slot: TeamSlotState): string {
+  private renderSlotCard(slot: TeamSlotState, justUpdated = false): string {
     const isMe = slot.connected && slot.sessionId === this.mySessionId;
     const portrait = CHARACTER_PLACEHOLDERS[slot.characterId];
     const cardClasses = [
       "echoes-player-card",
       isMe ? "is-self" : "",
       slot.connected && slot.ready ? "is-ready" : "",
+      justUpdated ? "is-just-updated" : "",
     ]
       .filter(Boolean)
       .join(" ");

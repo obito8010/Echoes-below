@@ -6,6 +6,7 @@ import { resolveCharacterManifest } from "../animation/CharacterAssetManifests";
 import { HeadPatCoordinator } from "../animation/HeadPatCoordinator";
 import { AmbientSoundEvents } from "../audio/AmbientSoundEvents";
 import { GameSoundEffects, type SurfaceKind } from "../audio/GameSoundEffects";
+import { MenuMusicManager } from "../audio/MenuMusicManager";
 import { RoomAudioManager } from "../audio/RoomAudioManager";
 import { SoundEngine } from "../audio/SoundEngine";
 import { FollowCamera } from "../camera/FollowCamera";
@@ -273,6 +274,7 @@ export class GameScene extends Phaser.Scene {
     this.pendingHeadPatBySlot = { 1: null, 2: null };
     this.onlineHeadPatNoticeCooldownMs = 0;
     SoundEngine.installGestureUnlock();
+    MenuMusicManager.fadeOut(1.1);
 
     this.keyboardInput = new KeyboardInput(this);
     this.collision = new PlatformCollision(this);

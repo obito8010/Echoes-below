@@ -1,4 +1,5 @@
 import type { PresenceSnapshot } from "../network/ServerConnection";
+import { createMenuMusicButton, type MenuMusicButtonHandle } from "./MenuMusicButton";
 import { SettingsStore, type TouchControlsMode } from "./SettingsStore";
 
 export type MainMenuCallbacks = {
@@ -37,6 +38,7 @@ export class MainMenuView {
 
   private readonly unsubscribeSettings: () => void;
   private readonly onKeyDownHandler: (event: KeyboardEvent) => void;
+  private readonly musicButton: MenuMusicButtonHandle;
 
   constructor(callbacks: MainMenuCallbacks) {
     this.root = document.createElement("div");
@@ -49,9 +51,11 @@ export class MainMenuView {
           <span class="echoes-status-value" data-role="conn-label">Connecting...</span>
           <button type="button" class="echoes-retry-link" data-role="retry-btn" hidden>Retry</button>
         </div>
-        <div class="echoes-status-pill" aria-live="polite">
-          <span>Players Online:</span>
-          <span class="echoes-status-value" data-role="online-count">--</span>
+        <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;" data-role="topbar-right">
+          <div class="echoes-status-pill" aria-live="polite">
+            <span>Players Online:</span>
+            <span class="echoes-status-value" data-role="online-count">--</span>
+          </div>
         </div>
       </header>
 
@@ -251,6 +255,11 @@ export class MainMenuView {
 
     document.body.appendChild(this.root);
 
+    this.musicButton = createMenuMusicButton();
+    this.requireElement<HTMLDivElement>('[data-role="topbar-right"]').appendChild(
+      this.musicButton.element
+    );
+
     this.connectionDot = this.requireElement('[data-role="conn-dot"]');
     this.connectionLabel = this.requireElement('[data-role="conn-label"]');
     this.retryButton = this.requireElement('[data-role="retry-btn"]');
@@ -372,6 +381,7 @@ export class MainMenuView {
   }
 
   destroy(): void {
+    this.musicButton.destroy();
     this.unsubscribeSettings();
     window.removeEventListener("keydown", this.onKeyDownHandler);
     this.root.remove();

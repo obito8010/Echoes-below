@@ -16,6 +16,7 @@
   background: rgba(11, 27, 33, 0.85);
   border: 1px solid rgba(94, 234, 212, 0.34);
   border-radius: 3px;
+  transition: border-color 0.25s ease, box-shadow 0.25s ease, color 0.25s ease;
 }
 
 .echoes-waiting-banner.is-waiting {
@@ -45,6 +46,7 @@
   background: linear-gradient(180deg, rgba(14, 28, 35, 0.88), rgba(8, 17, 22, 0.94));
   border: 1px solid rgba(74, 128, 138, 0.34);
   border-radius: 3px;
+  transition: border-color 0.25s ease, box-shadow 0.25s ease, transform 0.2s ease;
 }
 
 .echoes-player-card.is-self {
@@ -88,6 +90,7 @@
   border: 1px solid rgba(90, 146, 158, 0.35);
   background: rgba(11, 24, 30, 0.88);
   color: #9dc0c7;
+  transition: border-color 0.22s ease, background-color 0.22s ease, color 0.22s ease;
 }
 
 .echoes-badge.is-host {
@@ -118,15 +121,28 @@
 }
 
 .echoes-portrait-frame {
-  width: 56px;
-  height: 56px;
+  width: 60px;
+  height: 60px;
   flex-shrink: 0;
   display: flex;
   align-items: center;
   justify-content: center;
-  background: rgba(5, 11, 15, 0.92);
-  border: 1px solid rgba(84, 152, 166, 0.42);
-  border-radius: 3px;
+  background: radial-gradient(
+    circle at center,
+    rgba(45, 212, 191, 0.16) 0%,
+    rgba(5, 11, 15, 0.94) 72%
+  );
+  border: 1px solid rgba(94, 234, 212, 0.45);
+  border-radius: 4px;
+  box-shadow: inset 0 0 12px rgba(45, 212, 191, 0.1);
+  transition: border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.echoes-character-card.is-selected .echoes-portrait-frame {
+  border-color: rgba(103, 232, 249, 0.85);
+  box-shadow:
+    inset 0 0 14px rgba(94, 234, 212, 0.22),
+    0 0 14px rgba(45, 212, 191, 0.22);
 }
 
 .echoes-portrait-meta {
@@ -181,20 +197,70 @@
   border: 1px solid rgba(79, 145, 158, 0.36);
   border-radius: 3px;
   cursor: pointer;
-  transition: border-color 0.2s ease, box-shadow 0.2s ease, transform 0.15s ease;
+  transition:
+    border-color 0.2s ease,
+    box-shadow 0.2s ease,
+    background 0.2s ease,
+    filter 0.2s ease,
+    transform 0.15s ease;
 }
 
 .echoes-character-card:hover,
 .echoes-character-card:focus-visible {
   outline: none;
   border-color: rgba(94, 234, 212, 0.72);
+  filter: brightness(1.06);
   transform: translateY(-1px);
+}
+
+.echoes-character-card:active {
+  transform: translateY(1px) scale(0.992);
 }
 
 .echoes-character-card.is-selected {
   border-color: rgba(94, 234, 212, 0.9);
   background: linear-gradient(180deg, #163641 0%, #0d2129 100%);
   box-shadow: 0 0 20px rgba(45, 212, 191, 0.2);
+}
+
+.echoes-player-card.is-just-updated {
+  animation: echoes-slot-highlight 0.55s ease-out;
+}
+
+.echoes-waiting-actions .echoes-btn-primary:not(:disabled) {
+  animation: echoes-ready-start-glow 2.6s ease-in-out infinite;
+}
+
+@keyframes echoes-slot-highlight {
+  0% {
+    box-shadow: 0 0 0 1px rgba(103, 232, 249, 0.75), 0 0 22px rgba(45, 212, 191, 0.32);
+  }
+  100% {
+    box-shadow: inset 0 0 24px rgba(45, 212, 191, 0.08);
+  }
+}
+
+@keyframes echoes-ready-start-glow {
+  0%,
+  100% {
+    box-shadow:
+      inset 0 1px 0 rgba(165, 243, 252, 0.18),
+      0 0 24px rgba(45, 212, 191, 0.22),
+      0 10px 24px rgba(0, 0, 0, 0.55);
+  }
+  50% {
+    box-shadow:
+      inset 0 1px 0 rgba(165, 243, 252, 0.28),
+      0 0 34px rgba(94, 234, 212, 0.38),
+      0 10px 24px rgba(0, 0, 0, 0.55);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .echoes-player-card.is-just-updated,
+  .echoes-waiting-actions .echoes-btn-primary:not(:disabled) {
+    animation: none !important;
+  }
 }
 
 .echoes-waiting-actions {
