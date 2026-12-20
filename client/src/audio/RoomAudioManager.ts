@@ -293,11 +293,16 @@ export class RoomAudioManager {
           this.playSoftTone(ctx, pan, "triangle", 155, 118, 0.28, 0.014);
         }
       } else if (kind === "passage") {
-        // Distant water drip or deep underground rumble
-        if (Math.random() < 0.7) {
-          this.playSoftTone(ctx, pan, "sine", 780, 1260, 0.08, 0.018);
+        // Distant water drip, subtle cave echo, stone creak, or deep underground rumble
+        const roll = Math.random();
+        if (roll < 0.48) {
+          this.playSoftTone(ctx, pan, "sine", 780 + Math.random() * 140, 1260, 0.08, 0.017);
+        } else if (roll < 0.72) {
+          this.playSoftTone(ctx, pan, "triangle", 360, 275, 0.28, 0.012);
+        } else if (roll < 0.88) {
+          this.playSoftTone(ctx, pan, "triangle", 142, 108, 0.34, 0.013);
         } else {
-          this.playSoftTone(ctx, pan, "sine", 62, 46, 0.9, 0.022);
+          this.playSoftTone(ctx, pan, "sine", 62, 46, 0.9, 0.02);
         }
       } else if (kind === "bloom") {
         // Delicate bioluminescent chime or soft insect flutter

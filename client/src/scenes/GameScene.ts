@@ -1428,7 +1428,7 @@ export class GameScene extends Phaser.Scene {
           nearGearSwitch.timedDurationMs ?? 11000
         );
         GameSoundEffects.playCrystalPulse(nearGearSwitch.x, sprite.x);
-        this.showBanner("Mechanism Gear Cranked — Crushing Gate Paused!");
+        this.showBanner("Crusher Disabled — 11 Seconds!");
       } else if (nearNpc && bp.npc) {
         if (bp.npc.id === "r2_shopkeeper" || bp.npc.id === "r5_shopkeeper") {
           activeRoom.triggerInteractionEffect("shop_open", sprite.x);
@@ -1659,7 +1659,7 @@ export class GameScene extends Phaser.Scene {
           hitGear.timedDurationMs ?? 11000
         );
         this.localEchoMeter = Math.min(100, this.localEchoMeter + 8);
-        this.showBanner("Mechanism Gear Cranked — Crushing Gate Paused!");
+        this.showBanner("Crusher Disabled — 11 Seconds!");
         hits.push({ x: hitGear.x, y: hitGear.y - 36 });
         GameSoundEffects.playClawHit(isAmber, hitGear.x, sprite.x);
       }

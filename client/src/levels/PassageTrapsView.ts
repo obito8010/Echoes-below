@@ -49,6 +49,9 @@ type CrushingGateRuntime = {
   body: Phaser.Physics.Arcade.Body;
   visual: Phaser.GameObjects.Container;
   chainGfx: Phaser.GameObjects.Graphics;
+  countdownGfx: Phaser.GameObjects.Graphics;
+  countdownLabel: Phaser.GameObjects.Text;
+  lastWarnSec: number;
   curTop: number;
   crushingActive: boolean;
   wasSlammed: boolean;
@@ -91,6 +94,7 @@ export class PassageTrapsView {
   private readonly blades: BladeRuntime[] = [];
   private readonly gears: GearSwitchRuntime[] = [];
   private readonly waterJets: WaterJetRuntime[] = [];
+  private readonly actorSupport = new Map<Phaser.Physics.Arcade.Sprite, MovingRuntime>();
   private simTimeMs = 0;
 
   constructor(
@@ -120,21 +124,24 @@ export class PassageTrapsView {
       return;
     }
     const ctx = tex.getContext();
-    // Carved iron & ivory stone base
+    // Carved iron & slate hazard curb with subtle crimson warning trim
     ctx.fillStyle = "#16242b";
     ctx.fillRect(0, 20, 48, 8);
-    ctx.strokeStyle = "#3f6573";
-    ctx.lineWidth = 1.5;
+    ctx.fillStyle = "rgba(225, 95, 95, 0.55)";
+    ctx.fillRect(0, 20, 48, 2);
+    ctx.strokeStyle = "#5b7f8c";
+    ctx.lineWidth = 1.2;
     ctx.strokeRect(0.5, 20.5, 47, 7);
 
     for (const sx of [8, 24, 40]) {
-      const grad = ctx.createLinearGradient(sx - 6, 4, sx + 6, 22);
-      grad.addColorStop(0, "#d9f4f8");
-      grad.addColorStop(0.5, "#678f9c");
-      grad.addColorStop(1, "#223640");
+      const grad = ctx.createLinearGradient(sx - 6, 3, sx + 6, 22);
+      grad.addColorStop(0, "#f0fdff");
+      grad.addColorStop(0.35, "#7dd3fc");
+      grad.addColorStop(0.75, "#476978");
+      grad.addColorStop(1, "#1e2f38");
       ctx.fillStyle = grad;
       ctx.beginPath();
-      ctx.moveTo(sx, 2);
+      ctx.moveTo(sx, 1);
       ctx.lineTo(sx + 7, 22);
       ctx.lineTo(sx - 7, 22);
       ctx.closePath();
@@ -301,12 +308,28 @@ export class PassageTrapsView {
         }
         visual.add([block, runes]);
 
+        const countdownGfx = this.track(this.scene.add.graphics().setDepth(6.3));
+        const countdownLabel = this.track(
+          this.scene.add
+            .text(tr.x + tr.width / 2, tr.y - 34, "", {
+              fontSize: "12px",
+              fontFamily: "system-ui, sans-serif",
+              fontStyle: "bold",
+              color: "#a5f3fc",
+            })
+            .setOrigin(0.5, 0.5)
+            .setDepth(6.4)
+            .setVisible(false)
+        );
         this.crushers.push({
           spec: tr,
           zone,
           body,
           visual,
           chainGfx,
+          countdownGfx,
+          countdownLabel,
+          lastWarnSec: -1,
           curTop: tr.y,
           crushingActive: false,
           wasSlammed: false,
@@ -423,9 +446,12 @@ export class PassageTrapsView {
     if (!snapshot.trapSync) {
       return;
     }
-    // Keep client clock gently locked to authoritative server simulation clock
-    if (Math.abs(snapshot.trapSync.simTimeMs - this.simTimeMs) > 180) {
+    // Keep client clock smoothly locked to authoritative server simulation clock
+    const timeDiff = snapshot.trapSync.simTimeMs - this.simTimeMs;
+    if (Math.abs(timeDiff) > 180) {
       this.simTimeMs = snapshot.trapSync.simTimeMs;
+    } else if (Math.abs(timeDiff) > 14) {
+      this.simTimeMs += timeDiff * 0.25;
     }
     for (const f of this.fallings) {
       const st = snapshot.trapSync.fallingStates[f.spec.id];
@@ -483,6 +509,16 @@ export class PassageTrapsView {
       hitbox: RectBounds;
     }> = [];
 
+    // 0. Gear Switches countdown + rotation animation (before crusher check)
+    for (const gs of this.gears) {
+      if (!isMultiplayer && gs.activeRemainingMs > 0) {
+        gs.activeRemainingMs = Math.max(0, gs.activeRemainingMs - dt);
+      }
+      const spinning = gs.activeRemainingMs > 0;
+      gs.cog.angle += (dt / 1000) * (spinning ? 140 : 14);
+      gs.halo.setAlpha(spinning ? 0.36 : 0.12);
+    }
+
     // 1. Update kinematic moving platforms & carry standing actors smoothly
     for (const mp of this.movings) {
       mp.prevLeft = mp.curLeft;
@@ -508,11 +544,13 @@ export class PassageTrapsView {
       }
 
       const dx = mp.curLeft - mp.prevLeft;
-      const dy = mp.curTop - mp.prevTop;
+      mp.zone.setPosition(mp.curLeft + mp.spec.width / 2, mp.curTop + mp.spec.height / 2);
       mp.body.position.set(mp.curLeft, mp.curTop);
+      mp.body.prev.set(mp.curLeft, mp.curTop);
+      mp.body.velocity.set(0, 0);
       mp.visual.setPosition(mp.curLeft + mp.spec.width / 2, mp.curTop + mp.spec.height / 2);
 
-      // Render chains or astrolabe suspension struts
+      // Render astrolabe suspension struts only (hanging strings removed in room_03)
       mp.chainGfx.clear();
       if (mp.spec.style === "archive_ring" || mp.spec.style === "archive_bookshelf") {
         if (mp.spec.orbitCenterX !== undefined && mp.spec.orbitCenterY !== undefined) {
@@ -524,7 +562,7 @@ export class PassageTrapsView {
             mp.curTop + mp.spec.height / 2
           );
         }
-      } else if (mp.spec.style !== "gear_lift") {
+      } else if (mp.spec.style !== "gear_lift" && this.blueprint.roomId !== "room_03") {
         const cx = mp.curLeft + mp.spec.width / 2;
         const topAnchor = Math.max(110, mp.curTop - 210);
         mp.chainGfx.lineStyle(2.4, 0x3b4d54, 0.9);
@@ -536,14 +574,49 @@ export class PassageTrapsView {
         if (!sp) continue;
         const ab = sp.body as Phaser.Physics.Arcade.Body | null;
         if (!ab) continue;
-        const standingOn =
-          (ab.blocked.down || ab.touching.down) &&
-          sp.x >= mp.prevLeft - 14 &&
-          sp.x <= mp.prevLeft + mp.spec.width + 14 &&
-          Math.abs(sp.y - mp.prevTop) <= 14;
+
+        const wasSupported = this.actorSupport.get(sp) === mp;
+        if (ab.velocity.y < -15) {
+          if (wasSupported) {
+            this.actorSupport.delete(sp);
+          }
+          continue;
+        }
+
+        const onHorizontal =
+          ab.right > mp.prevLeft - 6 && ab.left < mp.prevLeft + mp.spec.width + 6;
+        const feetDist = ab.bottom - mp.prevTop;
+        const nearTop = wasSupported
+          ? feetDist >= -12 && feetDist <= 18
+          : feetDist >= -6 && feetDist <= 12;
+        const contactDown = ab.blocked.down || ab.touching.down || wasSupported || (feetDist >= -2 && feetDist <= 10);
+        const standingOn = onHorizontal && nearTop && contactDown;
+
         if (standingOn) {
+          this.actorSupport.set(sp, mp);
+          const spriteOffsetY = sp.y - ab.bottom;
+          const nextBodyY = mp.curTop - ab.height;
+          const dySnap = nextBodyY - ab.position.y;
+          const bodyWithPrevFrame = ab as Phaser.Physics.Arcade.Body & {
+            prevFrame?: Phaser.Math.Vector2;
+          };
+          ab.position.x += dx;
+          ab.position.y = nextBodyY;
+          ab.prev.x += dx;
+          ab.prev.y = nextBodyY;
+          if (bodyWithPrevFrame.prevFrame) {
+            bodyWithPrevFrame.prevFrame.x += dx;
+            bodyWithPrevFrame.prevFrame.y += dySnap;
+          }
           sp.x += dx;
-          sp.y += dy;
+          sp.y = mp.curTop + spriteOffsetY;
+          if (ab.velocity.y > 0) {
+            ab.velocity.y = 0;
+          }
+          ab.touching.down = true;
+          ab.blocked.down = true;
+        } else if (wasSupported) {
+          this.actorSupport.delete(sp);
         }
       }
     }
@@ -602,7 +675,6 @@ export class PassageTrapsView {
     }
 
     // 3. Timed spikes
-    const anyGearActive = this.gears.some((g) => g.activeRemainingMs > 0);
     for (const ts of this.timedSpikes) {
       const sp = ts.spec;
       const cycle = sp.safeMs + sp.telegraphMs + sp.activeMs;
@@ -637,7 +709,12 @@ export class PassageTrapsView {
       }
     }
 
-    // 4. Crushing Gates (paused safely while Mechanism Gear Switch is cranked!)
+    // 4. Crushing Gates (paused specifically by gear_timed_gate_r3)
+    const crusherGear = this.gears.find((g) => g.spec.flagId === "gear_timed_gate_r3");
+    const crusherRemainingMs = crusherGear?.activeRemainingMs ?? 0;
+    const crusherDurationMs = crusherGear?.spec.timedDurationMs ?? 11000;
+    const crusherPaused = crusherRemainingMs > 0;
+
     for (const cg of this.crushers) {
       const sp = cg.spec;
       const cycle = sp.openMs + sp.warningMs + sp.slamMs + sp.retractMs;
@@ -646,7 +723,10 @@ export class PassageTrapsView {
       let targetTop = sp.y;
       let slammed = false;
 
-      if (!anyGearActive) {
+      if (!crusherPaused) {
+        cg.lastWarnSec = -1;
+        cg.countdownGfx.clear();
+        cg.countdownLabel.setVisible(false);
         if (phase < sp.openMs) {
           targetTop = sp.y;
         } else if (phase < sp.openMs + sp.warningMs) {
@@ -659,6 +739,30 @@ export class PassageTrapsView {
           const retPhase = (phase - sp.openMs - sp.warningMs - sp.slamMs) / sp.retractMs;
           targetTop = closedTop + (sp.y - closedTop) * retPhase;
         }
+      } else {
+        // Smoothly lift/park at open position and draw non-obstructive countdown bar
+        targetTop = cg.curTop + (sp.y - cg.curTop) * Math.min(1, dt * 0.012);
+        const frac = Math.max(0, Math.min(1, crusherRemainingMs / Math.max(1, crusherDurationMs)));
+        const secLeft = Math.ceil(crusherRemainingMs / 1000);
+        const isLow = crusherRemainingMs <= 3000;
+        const barW = 56;
+        const barX = sp.x + sp.width / 2 - barW / 2;
+        const barY = sp.y - 22;
+
+        cg.countdownGfx.clear();
+        cg.countdownGfx.fillStyle(0x0b171d, 0.88);
+        cg.countdownGfx.fillRoundedRect(barX, barY, barW, 7, 3);
+        cg.countdownGfx.fillStyle(isLow ? 0xf59e0b : 0x5eead4, 0.92);
+        cg.countdownGfx.fillRoundedRect(barX + 1, barY + 1, Math.max(2, (barW - 2) * frac), 5, 2);
+        cg.countdownLabel
+          .setText(`${secLeft}s`)
+          .setColor(isLow ? "#fde68a" : "#a5f3fc")
+          .setVisible(true);
+
+        if (isLow && secLeft !== cg.lastWarnSec && actors[0]) {
+          cg.lastWarnSec = secLeft;
+          GameSoundEffects.playPlateToggle(false, sp.x + sp.width / 2, actors[0].x);
+        }
       }
 
       if (slammed && !cg.wasSlammed && actors[0]) {
@@ -666,6 +770,7 @@ export class PassageTrapsView {
       }
       cg.wasSlammed = slammed;
       cg.curTop = targetTop;
+      cg.zone.setPosition(sp.x + sp.width / 2, targetTop + sp.height / 2);
       cg.body.position.set(sp.x, targetTop);
       cg.visual.setPosition(sp.x + sp.width / 2, targetTop + sp.height / 2);
       cg.chainGfx.clear();
@@ -755,15 +860,7 @@ export class PassageTrapsView {
       }
     }
 
-    // 7. Gear Switches countdown + rotation animation
-    for (const gs of this.gears) {
-      if (!isMultiplayer && gs.activeRemainingMs > 0) {
-        gs.activeRemainingMs = Math.max(0, gs.activeRemainingMs - dt);
-      }
-      const spinning = gs.activeRemainingMs > 0;
-      gs.cog.angle += (dt / 1000) * (spinning ? 140 : 14);
-      gs.halo.setAlpha(spinning ? 0.36 : 0.12);
-    }
+    // 7. Pulsed Water Jet Bursts (above) handled; gears updated in step 0.
 
     return hazardsNow;
   }

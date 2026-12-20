@@ -2050,7 +2050,7 @@ export class CoopSimulation {
     }
 
     // Timed Traps (retaining deterministic parity with client PassageTrapsView)
-    const anyGearActive = this.timedFlags.size > 0;
+    const crusherPaused = (this.timedFlags.get("gear_timed_gate_r3") ?? 0) > 0;
     for (const tr of this.room.timedTraps ?? []) {
       for (const p of this.players) {
         if (!p.connected || !p.sessionId || this.hurtCooldownBySlot[p.slot] > 0) {
@@ -2069,7 +2069,7 @@ export class CoopSimulation {
           ) {
             hitKind = "timed_spikes";
           }
-        } else if (tr.kind === "crushing_gate" && !anyGearActive) {
+        } else if (tr.kind === "crushing_gate" && !crusherPaused) {
           const cycle = tr.openMs + tr.warningMs + tr.slamMs + tr.retractMs;
           const phase = (this.roomSimTimeMs + (tr.phaseOffsetMs ?? 0)) % cycle;
           if (

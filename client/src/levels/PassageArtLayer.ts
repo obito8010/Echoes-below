@@ -60,6 +60,31 @@ export class PassageArtLayer {
     phaseOffset: number;
   }> = [];
   private readonly waterSurfaces: Phaser.GameObjects.Graphics[] = [];
+  private readonly waterCaustics: Phaser.GameObjects.Graphics[] = [];
+  private readonly waterfallStreams: Array<{
+    inner: Phaser.GameObjects.Image;
+    mist: Phaser.GameObjects.Image;
+    baseY: number;
+    baseAlpha: number;
+    phase: number;
+  }> = [];
+  private readonly swayingVines: Array<{
+    container: Phaser.GameObjects.Container;
+    phase: number;
+    ampDeg: number;
+  }> = [];
+  private readonly caveButterflies: Array<{
+    wingL: Phaser.GameObjects.Ellipse;
+    wingR: Phaser.GameObjects.Ellipse;
+    glow: Phaser.GameObjects.Arc;
+    anchorX: number;
+    anchorY: number;
+    ampX: number;
+    ampY: number;
+    speed: number;
+    phase: number;
+    scale: number;
+  }> = [];
   private readonly frameLookup = new Map<string, ShelterAtlasFrameSpec>();
   private animPhase = 0;
 
@@ -92,6 +117,10 @@ export class PassageArtLayer {
     this.spinningGears.length = 0;
     this.lanternRigs.length = 0;
     this.waterSurfaces.length = 0;
+    this.waterCaustics.length = 0;
+    this.waterfallStreams.length = 0;
+    this.swayingVines.length = 0;
+    this.caveButterflies.length = 0;
   }
 
   build(blueprint: RoomBlueprint): void {
@@ -130,7 +159,20 @@ export class PassageArtLayer {
       l.glow.setScale(0.95 + 0.06 * Math.sin(this.animPhase * 1.8 + l.phaseOffset));
     }
     for (let i = 0; i < this.waterSurfaces.length; i += 1) {
-      this.waterSurfaces[i].y = Math.sin(this.animPhase * 1.45 + i * 1.3) * 1.2;
+      this.waterSurfaces[i].y = Math.sin(this.animPhase * 1.45 + i * 1.3) * 1.4;
+    }
+    for (let i = 0; i < this.waterCaustics.length; i += 1) {
+      this.waterCaustics[i].setAlpha(0.72 + 0.28 * Math.sin(this.animPhase * 1.9 + i * 2.1));
+    }
+    for (const wf of this.waterfallStreams) {
+      wf.phase += dt * 3.1;
+      wf.inner.y = wf.baseY + Math.sin(wf.phase) * 3;
+      wf.inner.setAlpha(wf.baseAlpha * (0.76 + 0.24 * Math.sin(wf.phase * 1.6)));
+      wf.mist.setScale(1 + 0.06 * Math.sin(wf.phase * 0.9), 1 + 0.04 * Math.cos(wf.phase));
+      wf.mist.setAlpha(0.18 + 0.06 * Math.sin(wf.phase * 1.2));
+    }
+    for (const sv of this.swayingVines) {
+      sv.container.setAngle(Math.sin(this.animPhase * 0.65 + sv.phase) * sv.ampDeg);
     }
     for (const g of this.spinningGears) {
       g.sprite.angle += g.speedDegPerSec * dt;
@@ -151,6 +193,15 @@ export class PassageArtLayer {
       } else if (d.vy > 0 && d.sprite.y > d.minY) {
         d.sprite.y = d.resetY;
       }
+    }
+    for (const b of this.caveButterflies) {
+      b.phase += dt * b.speed;
+      const x = b.anchorX + Math.sin(b.phase) * b.ampX;
+      const y = b.anchorY + Math.sin(b.phase * 1.7 + 0.6) * b.ampY;
+      const flap = 0.35 + Math.abs(Math.sin(b.phase * 7.6)) * 0.85;
+      b.glow.setPosition(x, y);
+      b.wingL.setPosition(x - 3 * b.scale * flap, y).setScale(flap * b.scale, b.scale);
+      b.wingR.setPosition(x + 3 * b.scale * flap, y).setScale(flap * b.scale, b.scale);
     }
   }
 
@@ -425,23 +476,20 @@ export class PassageArtLayer {
 
     // Background aqueduct arches, vaulted alcoves & tall ruined viaduct piers
     const landmarks = [
-      // Entrance Portal & Ruined Sanctum
+      // Entrance Portal & Ruined Sanctum (removed obsolete left-middle alcove doorway)
       { key: SHELTER_ASSET_KEYS.LANDMARKS, frame: "lm_portal_arch", x: 135, y: 904, w: 240, h: 215, d: 0.9, a: 0.98, flip: false },
-      { key: SHELTER_ASSET_KEYS.LANDMARKS, frame: "lm_sleeping_alcove", x: 430, y: 902, w: 160, h: 130, d: 0.7, a: 0.78, flip: false },
       // West Cistern Vault Arch under Broken Aqueduct
       { key: SHELTER_ASSET_KEYS.LANDMARKS, frame: "lm_stone_bridge", x: 770, y: 1010, w: 310, h: 185, d: 1.8, a: 0.92, flip: false },
       { key: SHELTER_ASSET_KEYS.LANDMARKS, frame: "lm_sacred_arch", x: 865, y: 652, w: 225, h: 195, d: 0.85, a: 0.84, flip: false },
       // Broken Aqueduct Colonnade Arches beneath main viaduct
       { key: SHELTER_ASSET_KEYS.LANDMARKS, frame: "lm_sacred_arch", x: 1270, y: 952, w: 255, h: 250, d: 0.85, a: 0.82, flip: false },
       { key: SHELTER_ASSET_KEYS.LANDMARKS, frame: "lm_sacred_arch", x: 1680, y: 952, w: 265, h: 250, d: 0.85, a: 0.84, flip: true },
-      // Hidden Sunken Vault Alcove & Archway
+      // Hidden Sunken Vault Bridge (removed obsolete middle alcove doorway)
       { key: SHELTER_ASSET_KEYS.LANDMARKS, frame: "lm_stone_bridge", x: 2045, y: 1055, w: 350, h: 190, d: 1.8, a: 0.9, flip: true },
-      { key: SHELTER_ASSET_KEYS.LANDMARKS, frame: "lm_sleeping_alcove", x: 2105, y: 968, w: 175, h: 135, d: 0.9, a: 0.9, flip: false },
       // Vertical Labyrinth & High Rose Secret Shrine
       { key: SHELTER_ASSET_KEYS.LANDMARKS, frame: "lm_sacred_arch", x: 2610, y: 402, w: 230, h: 200, d: 0.85, a: 0.92, flip: false },
       { key: SHELTER_ASSET_KEYS.LANDMARKS, frame: "lm_knight_statue", x: 2875, y: 622, w: 145, h: 155, d: 0.95, a: 0.92, flip: false },
-      { key: SHELTER_ASSET_KEYS.LANDMARKS, frame: "lm_sacred_arch", x: 2950, y: 842, w: 250, h: 210, d: 0.78, a: 0.75, flip: true },
-      // Mechanism Hall Workshop Alcoves & Radiant Crystal Shrine Atrium
+      // Mechanism Hall Workshop Alcoves & Radiant Crystal Shrine Atrium (middle arch at 2950 removed)
       { key: SHELTER_ASSET_KEYS.LANDMARKS, frame: "lm_workshop_alcove", x: 3255, y: 652, w: 205, h: 165, d: 0.85, a: 0.9, flip: false },
       { key: SHELTER_ASSET_KEYS.HEARTH, frame: "hearth_shrine", x: 3730, y: 387, w: 230, h: 190, d: 1.0, a: 0.94, flip: false },
       { key: SHELTER_ASSET_KEYS.LANDMARKS, frame: "lm_sacred_arch", x: 3895, y: 387, w: 185, h: 165, d: 0.8, a: 0.85, flip: true },
@@ -465,40 +513,84 @@ export class PassageArtLayer {
       }
     }
 
-    // Background misty underground waterfalls flanking Rose Oculus & Mechanism Tower
+    // Remaining layered waterfalls with soft mist & splash glow (1475 & 3480 removed)
     for (const wf of [
-      { x: 770, y: 965, w: 135, h: 315, a: 0.74 },
-      { x: 1475, y: 945, w: 155, h: 380, a: 0.82 },
-      { x: 1875, y: 1020, w: 165, h: 420, a: 0.82 },
-      { x: 3480, y: 895, w: 148, h: 420, a: 0.78 },
+      { x: 770, y: 965, w: 135, h: 315, a: 0.72 },
+      { x: 1875, y: 1020, w: 165, h: 420, a: 0.8 },
     ]) {
       this.trackObj(
         this.scene.add
           .image(wf.x, wf.y, SHELTER_ASSET_KEYS.DECORATIONS, "dec_waterfall_prop")
           .setOrigin(0.5, 1)
           .setDisplaySize(wf.w, wf.h)
+          .setTint(0x88e5ee)
           .setAlpha(wf.a)
           .setDepth(0.52)
       );
+      const inner = this.trackObj(
+        this.scene.add
+          .image(wf.x + 2, wf.y - 4, SHELTER_ASSET_KEYS.DECORATIONS, "dec_waterfall_prop")
+          .setOrigin(0.5, 1)
+          .setDisplaySize(wf.w * 0.56, wf.h * 0.94)
+          .setBlendMode(Phaser.BlendModes.ADD)
+          .setTint(0x67e8f9)
+          .setAlpha(0.24)
+          .setDepth(0.55)
+      );
+      const mist = this.trackObj(
+        this.scene.add
+          .image(wf.x, wf.y - 12, SHELTER_ASSET_KEYS.FX_SHEET, "fx_cyan_orb")
+          .setDisplaySize(wf.w * 1.45, 78)
+          .setBlendMode(Phaser.BlendModes.ADD)
+          .setAlpha(0.2)
+          .setDepth(4.12)
+      );
+      this.waterfallStreams.push({
+        inner,
+        mist,
+        baseY: wf.y - 4,
+        baseAlpha: 0.24,
+        phase: wf.x * 0.01,
+      });
     }
 
-    // Hanging crimson-purple Passage heraldic banners
+    // Hanging crimson-purple Passage heraldic banners (varied sizes & placement)
     for (const bx of [
-      { x: 345, y: 690 },
-      { x: 1025, y: 678 },
-      { x: 2225, y: 685 },
-      { x: 2805, y: 650 },
-      { x: 3175, y: 678 },
-      { x: 4720, y: 785 },
+      { x: 345, y: 690, w: 50, h: 104, a: 0.9 },
+      { x: 1025, y: 678, w: 46, h: 96, a: 0.86 },
+      { x: 2225, y: 685, w: 56, h: 118, a: 0.92 },
+      { x: 2805, y: 650, w: 48, h: 100, a: 0.85 },
+      { x: 3175, y: 678, w: 54, h: 110, a: 0.9 },
+      { x: 4720, y: 785, w: 58, h: 122, a: 0.94 },
     ]) {
       if (bx.x > worldWidth - 60) continue;
       this.trackObj(
         this.scene.add
           .image(bx.x, bx.y, BANNER_TEX_KEY)
           .setOrigin(0.5, 0)
-          .setDisplaySize(54, 112)
-          .setAlpha(0.92)
+          .setDisplaySize(bx.w, bx.h)
+          .setAlpha(bx.a)
           .setDepth(1.4)
+      );
+    }
+
+    // Distant submerged arches & root silhouettes in the lower abyss (y = 980..1280)
+    for (const sub of [
+      { x: 520, y: 1245, w: 280, h: 240, flip: false, a: 0.28 },
+      { x: 1320, y: 1260, w: 320, h: 260, flip: true, a: 0.26 },
+      { x: 2460, y: 1255, w: 310, h: 250, flip: false, a: 0.28 },
+      { x: 3560, y: 1265, w: 340, h: 265, flip: true, a: 0.26 },
+      { x: 4480, y: 1250, w: 290, h: 245, flip: false, a: 0.28 },
+    ]) {
+      this.trackObj(
+        this.scene.add
+          .image(sub.x, sub.y, SHELTER_ASSET_KEYS.LANDMARKS, "lm_sacred_arch")
+          .setOrigin(0.5, 1)
+          .setDisplaySize(sub.w, sub.h)
+          .setFlipX(sub.flip)
+          .setTint(0x285a68)
+          .setAlpha(sub.a)
+          .setDepth(1.55)
       );
     }
 
@@ -528,6 +620,8 @@ export class PassageArtLayer {
       { x: 2520, y: 620, h: 430 },
       { x: 3145, y: 660, h: 370 },
       { x: 3960, y: 625, h: 440 },
+      { x: 4085, y: 830, h: 295 },
+      { x: 4145, y: 835, h: 290 },
       { x: 4655, y: 760, h: 310 },
     ]) {
       if (col.x > worldWidth - 50) continue;
@@ -542,26 +636,105 @@ export class PassageArtLayer {
       );
     }
 
-    // Every climbable shaft gets twisted roots + climbing rope-vine art
+    // Grounded stone & root buttress foundation under right-side upper platform (4025..4175, y=685..965)
+    this.trackObj(
+      this.scene.add
+        .image(4115, 972, SHELTER_ASSET_KEYS.DECORATIONS, "dec_broken_pillar")
+        .setOrigin(0.5, 1)
+        .setDisplaySize(118, 285)
+        .setTint(0x74a0ad)
+        .setAlpha(0.92)
+        .setDepth(1.25)
+    );
+    this.trackObj(
+      this.scene.add
+        .image(4110, 706, SHELTER_ASSET_KEYS.CLIMB_ROOTS, "climb_branch_horiz")
+        .setOrigin(0.5, 0.5)
+        .setDisplaySize(185, 62)
+        .setTint(0x6e98a3)
+        .setAlpha(0.9)
+        .setDepth(1.35)
+    );
+    this.trackObj(
+      this.scene.add
+        .image(4115, 970, SHELTER_ASSET_KEYS.PLATFORM_TILES, "plat_moss_small")
+        .setOrigin(0.5, 0.55)
+        .setDisplaySize(165, 44)
+        .setTint(0x6c96a2)
+        .setAlpha(0.94)
+        .setDepth(1.3)
+    );
+
+    // Grounding overhead root-stone beam above climbZones[3] (x: 2430) & vaulted lintel above Sealed Passage wall (x: 4540)
+    this.trackObj(
+      this.scene.add
+        .image(2452, 392, SHELTER_ASSET_KEYS.CLIMB_ROOTS, "climb_branch_horiz")
+        .setOrigin(0.5, 0.5)
+        .setDisplaySize(210, 74)
+        .setTint(0x6e98a3)
+        .setAlpha(0.88)
+        .setDepth(2.5)
+    );
+    this.trackObj(
+      this.scene.add
+        .image(4540, 128, SHELTER_ASSET_KEYS.LANDMARKS, "lm_sacred_arch")
+        .setOrigin(0.5, 0)
+        .setDisplaySize(240, 175)
+        .setTint(0x558492)
+        .setAlpha(0.75)
+        .setDepth(2.3)
+    );
+
+    // Every climbable shaft gets an organic, gently curved vine anchored from top to bottom
     for (let i = 0; i < climbZones.length; i += 1) {
       const cz = climbZones[i];
       const cx = cz.x + cz.width * 0.5;
-      this.trackObj(
-        this.scene.add
-          .image(cx, cz.y + 8, SHELTER_ASSET_KEYS.CLIMB_ROOTS, "climb_vine_twisted")
-          .setOrigin(0.5, 0)
-          .setDisplaySize(48, Math.max(85, cz.height))
-          .setFlipX(i % 2 === 1)
-          .setDepth(2.75)
+      const topY = cz.y;
+      const len = Math.max(85, cz.height);
+
+      const vineContainer = this.trackObj(
+        this.scene.add.container(cx, topY).setDepth(2.75)
       );
-      this.trackObj(
-        this.scene.add
-          .image(cx + (i % 2 === 0 ? 5 : -5), cz.y + 10, SHELTER_ASSET_KEYS.CLIMB_ROOTS, "climb_rope_vine")
-          .setOrigin(0.5, 0)
-          .setDisplaySize(26, Math.max(80, cz.height - 6))
-          .setAlpha(0.92)
-          .setDepth(2.78)
-      );
+
+      // Organic curved stem + side tendrils + leaves matching the full climbable length
+      const stemGfx = this.scene.add.graphics();
+      stemGfx.lineStyle(3.5, 0x224b45, 0.88);
+      stemGfx.beginPath();
+      stemGfx.moveTo(0, 0);
+      const steps = Math.max(6, Math.floor(len / 48));
+      for (let s = 1; s <= steps; s += 1) {
+        const sy = (len * s) / steps;
+        const sx = Math.sin(s * 1.15 + i) * 5;
+        stemGfx.lineTo(sx, sy);
+      }
+      stemGfx.strokePath();
+
+      // Subtle foliage accents along the vine
+      stemGfx.fillStyle(0x2d6a5e, 0.9);
+      for (let ly = 42; ly < len - 24; ly += 64) {
+        const dir = ((ly / 64 + i) | 0) % 2 === 0 ? 1 : -1;
+        stemGfx.fillEllipse(dir * 9, ly, 12, 5);
+      }
+      vineContainer.add(stemGfx);
+
+      const twisted = this.scene.add
+        .image(0, 0, SHELTER_ASSET_KEYS.CLIMB_ROOTS, "climb_vine_twisted")
+        .setOrigin(0.5, 0)
+        .setDisplaySize(46, len)
+        .setFlipX(i % 2 === 1)
+        .setTint(0x7fb5aa);
+      const rope = this.scene.add
+        .image(i % 2 === 0 ? 4 : -4, 4, SHELTER_ASSET_KEYS.CLIMB_ROOTS, "climb_rope_vine")
+        .setOrigin(0.5, 0)
+        .setDisplaySize(24, Math.max(80, len - 4))
+        .setAlpha(0.92);
+
+      vineContainer.add([twisted, rope]);
+      this.swayingVines.push({
+        container: vineContainer,
+        phase: i * 1.35,
+        ampDeg: 0.75,
+      });
     }
   }
 
@@ -574,34 +747,96 @@ export class PassageArtLayer {
   ): void {
     const terrainBack = this.trackObj(this.scene.add.graphics().setDepth(2));
 
-    // Upper cavern vaulted stone/root soffit & deep subterranean bedrock floor
-    terrainBack.fillStyle(0x071117, 1);
-    terrainBack.fillRect(0, 0, worldWidth, 118);
-    terrainBack.fillStyle(0x060e14, 1);
-    terrainBack.fillRect(0, 995, worldWidth, worldHeight - 995);
+    // Continuous sculpted natural cave ceiling across full width (replaces flat ceiling strip)
+    const ceilingGfx = this.trackObj(this.scene.add.graphics().setDepth(2.18));
+    ceilingGfx.fillStyle(0x061016, 1);
+    ceilingGfx.beginPath();
+    ceilingGfx.moveTo(0, 0);
+    ceilingGfx.lineTo(worldWidth, 0);
+    for (let cx = worldWidth; cx >= 0; cx -= 130) {
+      const dip = 114 + Math.sin(cx * 0.009) * 18 + Math.cos(cx * 0.023) * 10;
+      ceilingGfx.lineTo(cx, dip);
+    }
+    ceilingGfx.closePath();
+    ceilingGfx.fillPath();
 
-    // Repeating overhead root boughs + crimson blossom accents along the upper cavern soffit
-    for (let hx = 140; hx < worldWidth - 60; hx += 270) {
+    // Inverted mossy cavern rock overhang tiles blended continuously into the ceiling & side walls
+    let ceilX = -20;
+    let cIdx = 0;
+    while (ceilX < worldWidth + 40) {
+      const frame = cIdx % 2 === 0 ? "plat_moss_long" : "plat_moss_med";
+      const tileW = frame === "plat_moss_long" ? 410 : 300;
+      const yOffset = 122 + (cIdx % 3) * 8;
       this.trackObj(
         this.scene.add
-          .image(hx, 108, SHELTER_ASSET_KEYS.CLIMB_ROOTS, "climb_branch_horiz")
+          .image(ceilX, yOffset, SHELTER_ASSET_KEYS.PLATFORM_TILES, frame)
+          .setOrigin(0, 0.86)
+          .setDisplaySize(tileW, 134)
+          .setFlipY(true)
+          .setFlipX(cIdx % 3 === 1)
+          .setTint(0x527a87)
+          .setAlpha(0.94)
+          .setDepth(2.24)
+      );
+      ceilX += tileW - 42;
+      cIdx += 1;
+    }
+
+    // Translucent submerged abyss below playable platforms
+    terrainBack.fillGradientStyle(0x07161e, 0x07161e, 0x040a0f, 0x040a0f, 0.58, 0.58, 0.94, 0.94);
+    terrainBack.fillRect(0, 995, worldWidth, worldHeight - 995);
+
+    // Subtle abyssal water shimmer lines & distant cyan glow beneath platforms
+    terrainBack.fillStyle(0x2dd4bf, 0.08);
+    for (const rx of [420, 1280, 2060, 2940, 3860, 4640]) {
+      terrainBack.fillEllipse(rx, 1085, 340, 16);
+    }
+
+    // Organic, varied overhead root boughs & sparse landmark crimson blooms (no repeating grid)
+    const rootBoughs = [
+      { x: 185, y: 108, w: 340, h: 104, flip: false, rot: -0.02 },
+      { x: 640, y: 102, w: 310, h: 92, flip: true, rot: 0.03 },
+      { x: 1080, y: 112, w: 370, h: 108, flip: false, rot: -0.01 },
+      { x: 1560, y: 104, w: 330, h: 96, flip: true, rot: 0.02 },
+      { x: 2040, y: 110, w: 350, h: 102, flip: false, rot: -0.02 },
+      { x: 2560, y: 102, w: 380, h: 110, flip: true, rot: 0.01 },
+      { x: 3060, y: 108, w: 320, h: 94, flip: false, rot: -0.03 },
+      { x: 3590, y: 104, w: 360, h: 106, flip: true, rot: 0.02 },
+      { x: 4120, y: 112, w: 340, h: 98, flip: false, rot: -0.01 },
+      { x: 4680, y: 106, w: 380, h: 108, flip: true, rot: 0.02 },
+    ];
+    for (const rb of rootBoughs) {
+      if (rb.x > worldWidth - 60) continue;
+      this.trackObj(
+        this.scene.add
+          .image(rb.x, rb.y, SHELTER_ASSET_KEYS.CLIMB_ROOTS, "climb_branch_horiz")
           .setOrigin(0.5, 0.5)
-          .setDisplaySize(320, 98)
-          .setFlipX(Math.floor(hx / 270) % 2 === 1)
+          .setDisplaySize(rb.w, rb.h)
+          .setFlipX(rb.flip)
+          .setRotation(rb.rot)
           .setTint(0x63858e)
-          .setAlpha(0.8)
+          .setAlpha(0.82)
           .setDepth(2.2)
       );
-      if (Math.floor(hx / 270) % 2 === 0) {
-        this.trackObj(
-          this.scene.add
-            .image(hx + 65, 104, CRIMSON_BLOOM_TEX_KEY)
-            .setOrigin(0.5, 0)
-            .setDisplaySize(132, 92)
-            .setAlpha(0.86)
-            .setDepth(2.35)
-        );
-      }
+    }
+
+    for (const bl of [
+      { x: 420, y: 102, w: 120, h: 84, flip: false },
+      { x: 1470, y: 106, w: 144, h: 98, flip: true },
+      { x: 2630, y: 100, w: 136, h: 92, flip: false },
+      { x: 3730, y: 104, w: 148, h: 100, flip: true },
+      { x: 4860, y: 106, w: 124, h: 86, flip: false },
+    ]) {
+      if (bl.x > worldWidth - 60) continue;
+      this.trackObj(
+        this.scene.add
+          .image(bl.x, bl.y, CRIMSON_BLOOM_TEX_KEY)
+          .setOrigin(0.5, 0)
+          .setDisplaySize(bl.w, bl.h)
+          .setFlipX(bl.flip)
+          .setAlpha(0.84)
+          .setDepth(2.35)
+      );
     }
 
     for (const b of blocks) {
@@ -686,7 +921,7 @@ export class PassageArtLayer {
       }
     }
 
-    // Reflective cyan subterranean water pools
+    // Reflective cyan subterranean water pools with caustic bands, illuminated edges & ripples
     for (const wz of waterZones) {
       this.trackObj(
         this.scene.add
@@ -695,15 +930,40 @@ export class PassageArtLayer {
             wz.y + wz.height / 2 + 4,
             wz.width,
             wz.height - 4,
-            0x0b485e,
-            0.44
+            0x093b4d,
+            0.54
           )
           .setDepth(4.2)
       );
+      // Soft turquoise inner depth glow
+      this.trackObj(
+        this.scene.add
+          .ellipse(
+            wz.x + wz.width / 2,
+            wz.y + wz.height * 0.45,
+            wz.width * 0.86,
+            wz.height * 0.68,
+            0x2dd4bf,
+            0.14
+          )
+          .setBlendMode(Phaser.BlendModes.ADD)
+          .setDepth(4.24)
+      );
+      // Animated caustic shimmer ribbons inside pool
+      const caustics = this.trackObj(this.scene.add.graphics().setDepth(4.3));
+      caustics.fillStyle(0x67e8f9, 0.14);
+      for (let rx = wz.x + 28; rx < wz.x + wz.width - 28; rx += 54) {
+        caustics.fillEllipse(rx, wz.y + wz.height * 0.36, 36, 6);
+        caustics.fillEllipse(rx + 22, wz.y + wz.height * 0.64, 28, 5);
+      }
+      this.waterCaustics.push(caustics);
+
       const surface = this.trackObj(this.scene.add.graphics().setDepth(4.4));
       this.waterSurfaces.push(surface);
-      surface.fillStyle(0x67e8f9, 0.24);
+      surface.fillStyle(0x67e8f9, 0.28);
       surface.fillEllipse(wz.x + wz.width / 2, wz.y + 4, wz.width - 10, 9);
+      surface.lineStyle(1.4, 0x99f6e4, 0.48);
+      surface.lineBetween(wz.x + 8, wz.y + 2, wz.x + wz.width - 8, wz.y + 2);
     }
   }
 
@@ -787,6 +1047,8 @@ export class PassageArtLayer {
       { frame: "dec_shrooms_cyan", x: 2350, y: 968, w: 50, h: 60 },
       { frame: "dec_rune_stone", x: 2660, y: 402, w: 66, h: 70 },
       { frame: "dec_amber_crystal", x: 3730, y: 368, w: 78, h: 86 },
+      { frame: "dec_cyan_fern", x: 4110, y: 688, w: 66, h: 62 },
+      { frame: "dec_shrooms_cyan", x: 4175, y: 842, w: 46, h: 56 },
       { frame: "dec_shrooms_amber", x: 4685, y: 763, w: 50, h: 62 },
       { frame: "dec_cyan_fern", x: 4930, y: 903, w: 78, h: 74 },
     ]) {
@@ -866,6 +1128,57 @@ export class PassageArtLayer {
         ampScale: sprite.scaleX * 0.06,
         phase: o.x * 0.01,
         speed: 1.4,
+      });
+    }
+
+    // Glowing cyan rune conduits linking co-op pressure plates (3340 & 4285) to Sealed Passage barrier (4540)
+    const runeConduits = this.trackObj(this.scene.add.graphics().setDepth(3.05));
+    runeConduits.lineStyle(2.5, 0x38bdf8, 0.32);
+    runeConduits.lineBetween(3378, 838, 3430, 838);
+    runeConduits.lineBetween(4323, 838, 4540, 838);
+    runeConduits.lineBetween(4540, 838, 4540, 760);
+    runeConduits.fillStyle(0x67e8f9, 0.5);
+    for (const rx of [3405, 4360, 4445, 4520]) {
+      runeConduits.fillCircle(rx, 838, 3);
+    }
+
+    // Soft volumetric light shafts & cave butterflies in Drowned Crossing & Resonance Chamber
+    for (const bx of [480, 1540, 2610, 4920]) {
+      const beam = this.trackObj(
+        this.scene.add
+          .polygon(bx, 480, [-55, -380, 55, -380, 175, 420, -95, 420], 0x5eead4, 0.045)
+          .setDepth(3.8)
+      );
+      void beam;
+    }
+
+    for (const bf of [
+      { x: 740, y: 890, c: 0x67e8f9, s: 0.9, ax: 32, ay: 14, sp: 0.65 },
+      { x: 1990, y: 920, c: 0x99f6e4, s: 1.0, ax: 38, ay: 16, sp: 0.58 },
+      { x: 2620, y: 355, c: 0x5eead4, s: 0.95, ax: 34, ay: 14, sp: 0.62 },
+      { x: 3730, y: 335, c: 0x67e8f9, s: 1.05, ax: 30, ay: 12, sp: 0.55 },
+      { x: 4920, y: 830, c: 0x99f6e4, s: 0.95, ax: 36, ay: 16, sp: 0.6 },
+    ]) {
+      const glow = this.trackObj(
+        this.scene.add.circle(bf.x, bf.y, 9 * bf.s, bf.c, 0.2).setBlendMode(Phaser.BlendModes.ADD).setDepth(6.2)
+      );
+      const wingL = this.trackObj(
+        this.scene.add.ellipse(bf.x - 3 * bf.s, bf.y, 6 * bf.s, 3.8 * bf.s, bf.c, 0.88).setAngle(-22).setDepth(6.3)
+      );
+      const wingR = this.trackObj(
+        this.scene.add.ellipse(bf.x + 3 * bf.s, bf.y, 6 * bf.s, 3.8 * bf.s, bf.c, 0.88).setAngle(22).setDepth(6.3)
+      );
+      this.caveButterflies.push({
+        wingL,
+        wingR,
+        glow,
+        anchorX: bf.x,
+        anchorY: bf.y,
+        ampX: bf.ax,
+        ampY: bf.ay,
+        speed: bf.sp,
+        phase: Math.random() * Math.PI * 2,
+        scale: bf.s,
       });
     }
 

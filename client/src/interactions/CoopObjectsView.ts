@@ -588,11 +588,18 @@ export class CoopObjectsView {
       const isEchoBridge = sw.kind === "echo_bridge";
       if (isEchoBridge) {
         body.enable = false;
-        wallRect.setFillStyle(0xc084fc, 0.16);
-        wallRect.setStrokeStyle(1.5, 0xf0abfc, 0.52);
+        const bridgeAccent = isPassageRoom ? 0x5eead4 : 0xf0abfc;
+        const bridgeInner = isPassageRoom ? 0x38bdf8 : 0xe879f9;
+        wallRect.setFillStyle(isPassageRoom ? 0x0f2d38 : 0xc084fc, 0.16);
+        wallRect.setStrokeStyle(1.5, bridgeAccent, 0.52);
         detailGfx.clear();
-        detailGfx.lineStyle(2, 0xe879f9, 0.45);
+        detailGfx.lineStyle(2, bridgeInner, 0.45);
         detailGfx.strokeRect(sw.x - sw.width * 0.48, sw.y + 4, sw.width * 0.96, sw.height - 8);
+        if (isPassageRoom) {
+          detailGfx.lineStyle(2, 0x475569, 0.55);
+          detailGfx.lineBetween(sw.x - sw.width * 0.42, 565, sw.x - sw.width * 0.42, sw.y);
+          detailGfx.lineBetween(sw.x + sw.width * 0.42, 565, sw.x + sw.width * 0.42, sw.y);
+        }
       }
 
       const artStoneOverlay =
@@ -1080,8 +1087,14 @@ export class CoopObjectsView {
     // Optional plates + sealed door
     const pA = this.blueprint.plates[0] ?? null;
     const pB = this.blueprint.plates[1] ?? null;
-    const activeA = snapshot.plates.plateA || snapshot.doorOpen;
-    const activeB = snapshot.plates.plateB || snapshot.doorOpen;
+    const activeA =
+      snapshot.plates.plateA ||
+      snapshot.doorOpen ||
+      (this.blueprint.roomId === "room_03" && hasWorldFlag(snapshot, "shortcut_passage_east"));
+    const activeB =
+      snapshot.plates.plateB ||
+      snapshot.doorOpen ||
+      (this.blueprint.roomId === "room_03" && hasWorldFlag(snapshot, "shortcut_passage_east"));
 
     const isShelterRoom = Boolean(this.blueprint.isShelter);
     const isAwakeningRoom = Boolean(
@@ -1122,16 +1135,18 @@ export class CoopObjectsView {
         this.plateARune.y =
           (hasAwakeningTempleAtlas ? pA.y + pA.height - 20 : pA.y + pA.height * 0.45) + (activeA ? 2 : 0);
       }
-      if (this.conduitA && this.blueprint.door) {
+      if (this.conduitA && (this.blueprint.door || this.blueprint.roomId === "room_03")) {
+        const targetX = this.blueprint.door ? this.blueprint.door.x - 10 : 4540;
+        const targetY = this.blueprint.door ? this.blueprint.door.y + 88 : 760;
         this.drawConduit(
           this.conduitA,
           pA.x,
           pA.y + pA.height,
-          this.blueprint.door.x - 10,
-          this.blueprint.door.y + 88,
+          targetX,
+          targetY,
           activeA,
           isAwakeningRoom ? 0xfbbf24 : 0x5eead4,
-          isAwakeningRoom ? 778 : undefined
+          isAwakeningRoom ? 778 : this.blueprint.roomId === "room_03" ? 838 : undefined
         );
       }
     }
@@ -1157,16 +1172,18 @@ export class CoopObjectsView {
         this.plateBRune.y =
           (hasAwakeningTempleAtlas ? pB.y + pB.height - 20 : pB.y + pB.height * 0.45) + (activeB ? 2 : 0);
       }
-      if (this.conduitB && this.blueprint.door) {
+      if (this.conduitB && (this.blueprint.door || this.blueprint.roomId === "room_03")) {
+        const targetX = this.blueprint.door ? this.blueprint.door.x - 10 : 4540;
+        const targetY = this.blueprint.door ? this.blueprint.door.y + 132 : 760;
         this.drawConduit(
           this.conduitB,
           pB.x,
           pB.y + pB.height,
-          this.blueprint.door.x - 10,
-          this.blueprint.door.y + 132,
+          targetX,
+          targetY,
           activeB,
           isAwakeningRoom ? 0x38bdf8 : 0x5eead4,
-          isAwakeningRoom ? 790 : undefined
+          isAwakeningRoom ? 790 : this.blueprint.roomId === "room_03" ? 838 : undefined
         );
       }
     }
@@ -1245,10 +1262,11 @@ export class CoopObjectsView {
       if (shouldBeOpen && !sw.isOpen) {
         sw.isOpen = true;
         if (sw.kind === "echo_bridge") {
+          const isPassageBridge = this.blueprint.theme.artStyle === "passage";
           sw.body.enable = true;
           GameSoundEffects.playDoorOpen(sw.x, refX);
-          sw.wallRect.setFillStyle(0x9333ea, 0.88);
-          sw.wallRect.setStrokeStyle(2, 0xf5d0fe, 0.95);
+          sw.wallRect.setFillStyle(isPassageBridge ? 0x1e3a46 : 0x9333ea, 0.92);
+          sw.wallRect.setStrokeStyle(2, isPassageBridge ? 0x67e8f9 : 0xf5d0fe, 0.95);
           this.scene.tweens.add({
             targets: [sw.wallRect, sw.detailGfx],
             alpha: 0.96,
