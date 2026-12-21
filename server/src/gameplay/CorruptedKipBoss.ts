@@ -324,12 +324,13 @@ export class CorruptedKipBossAI {
       this.vx = 0;
       this.vy = 0;
       this.projectiles = [];
+      this.projectileLifeMs.clear();
       return hits;
     }
 
-    this.stepProjectiles(dt, activePlayers, hits);
-
     if (this.state === "dormant") {
+      this.projectiles = [];
+      this.projectileLifeMs.clear();
       if (
         activePlayers.length > 0 &&
         activePlayers.every((p) => p.x >= ARENA_TRIGGER_MIN_X)
@@ -341,6 +342,8 @@ export class CorruptedKipBossAI {
       }
       return hits;
     }
+
+    this.stepProjectiles(dt, activePlayers, hits);
 
     this.stateTimerMs = Math.max(0, this.stateTimerMs - deltaMs);
 
@@ -817,6 +820,7 @@ export class CorruptedKipBossAI {
 
       let hitPlayer = false;
       for (const p of players) {
+        if (p.x < 4170) continue;
         const dx = p.x - proj.x;
         const dy = (p.y - 32) - proj.y;
         if (dx * dx + dy * dy <= (proj.radius + 22) * (proj.radius + 22)) {
@@ -847,6 +851,7 @@ export class CorruptedKipBossAI {
     hits: BossHitEvent[]
   ): void {
     for (const p of players) {
+      if (p.x < 4170) continue;
       const pLeft = p.x - 18;
       const pTop = p.y - 62;
       const pRight = p.x + 18;

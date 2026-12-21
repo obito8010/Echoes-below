@@ -65,8 +65,9 @@ const HB_VOLUMETRIC_RAY_KEY = "hb-volumetric-ray-v1";
 export class HollowBloomArtLayer {
   private readonly scene: Phaser.Scene;
   private readonly createdObjects: Phaser.GameObjects.GameObject[] = [];
-  private readonly waterSurfaces: Array<{ sprite: Phaser.GameObjects.TileSprite; vx: number; baseY: number }> = [];
-  private readonly waterfallFlows: Array<{ sprite: Phaser.GameObjects.TileSprite; vy: number }> = [];
+  private readonly staticGraphicsToBake: Phaser.GameObjects.Graphics[] = [];
+  private readonly waterSurfaces: Array<{ sprite: Phaser.GameObjects.TileSprite; vx: number; baseY: number; x: number; width: number }> = [];
+  private readonly waterfallFlows: Array<{ sprite: Phaser.GameObjects.TileSprite; vy: number; x: number }> = [];
   private readonly lanternRigs: LanternRig[] = [];
   private readonly pulsingGlows: PulsingGlow[] = [];
   private readonly swayingFlora: SwayingFlora[] = [];
@@ -110,32 +111,44 @@ export class HollowBloomArtLayer {
     this.createThornHazards(hazards, bloomReady);
     this.createAmbientSporesPetalsAndLanterns(worldWidth, worldHeight, shelterReady);
     this.createForegroundFraming(worldWidth, worldHeight, shelterReady, bloomReady);
+    this.bakeStaticGraphicsToRenderTextures(worldWidth, worldHeight);
   }
 
   update(deltaMs: number): void {
     const dt = Math.min(deltaMs, 50) / 1000;
     this.animPhase += dt * 1.4;
 
+    const cam = this.scene.cameras.main;
+    const viewL = cam.scrollX - 320;
+    const viewR = cam.scrollX + cam.width + 320;
+
     for (const wf of this.waterfallFlows) {
+      if (wf.x + 140 < viewL || wf.x - 140 > viewR) continue;
       wf.sprite.tilePositionY -= wf.vy * dt;
     }
     for (let i = 0; i < this.waterSurfaces.length; i += 1) {
       const ws = this.waterSurfaces[i];
+      if (ws.x + ws.width < viewL || ws.x > viewR) continue;
       ws.sprite.tilePositionX += ws.vx * dt;
       ws.sprite.y = ws.baseY + Math.sin(this.animPhase * 1.35 + i * 1.4) * 1.2;
     }
     for (const l of this.lanternRigs) {
+      if (l.container.x + 120 < viewL || l.container.x - 120 > viewR) continue;
       l.container.setAngle(Math.sin(this.animPhase * 0.78 + l.phaseOffset) * 2.1);
       l.glow.setAlpha(0.16 + 0.05 * Math.sin(this.animPhase * 2.0 + l.phaseOffset));
     }
     for (const sw of this.swayingFlora) {
+      if (sw.sprite.x + 220 < viewL || sw.sprite.x - 220 > viewR) continue;
       sw.sprite.setAngle(sw.baseAngle + Math.sin(this.animPhase * sw.speed + sw.phase) * sw.ampAngle);
     }
     for (const g of this.spinningGears) {
+      if (g.sprite.x + 180 < viewL || g.sprite.x - 180 > viewR) continue;
       g.sprite.angle += g.speedDegPerSec * dt;
     }
     for (const p of this.pulsingGlows) {
       p.phase += dt * p.speed;
+      const px = (p.sprite as unknown as { x?: number }).x ?? 0;
+      if (px + 340 < viewL || px - 340 > viewR) continue;
       const s = 0.5 + 0.5 * Math.sin(p.phase);
       p.sprite.setAlpha(p.baseAlpha + p.ampAlpha * s);
       p.sprite.setScale(
@@ -145,6 +158,7 @@ export class HollowBloomArtLayer {
     }
     for (const sp of this.driftingSpores) {
       sp.phase += dt * sp.speed;
+      if (sp.baseX + 60 < viewL || sp.baseX - 60 > viewR) continue;
       sp.sprite.x = sp.baseX + sp.bobX * Math.sin(sp.phase * 0.85);
       sp.sprite.y += sp.vy * dt;
       sp.sprite.setAlpha(sp.baseAlpha + sp.ampAlpha * (0.5 + 0.5 * Math.sin(sp.phase)));
@@ -156,11 +170,44 @@ export class HollowBloomArtLayer {
     }
   }
 
+  private bakeStaticGraphicsToRenderTextures(worldWidth: number, worldHeight: number): void {
+    if (this.staticGraphicsToBake.length === 0) return;
+    const chunkW = 2048;
+    const byDepth = new Map<number, Phaser.GameObjects.Graphics[]>();
+    for (const g of this.staticGraphicsToBake) {
+      const d = g.depth;
+      let list = byDepth.get(d);
+      if (!list) {
+        list = [];
+        byDepth.set(d, list);
+      }
+      list.push(g);
+    }
+    for (const [depth, list] of byDepth.entries()) {
+      for (let cx = 0; cx < worldWidth; cx += chunkW) {
+        const w = Math.min(chunkW, worldWidth - cx);
+        const rt = this.track(
+          this.scene.add.renderTexture(cx, 0, w, worldHeight).setOrigin(0, 0).setDepth(depth)
+        );
+        rt.beginDraw();
+        for (const g of list) {
+          rt.batchDraw(g, g.x - cx, g.y);
+        }
+        rt.endDraw();
+      }
+      for (const g of list) {
+        g.destroy();
+      }
+    }
+    this.staticGraphicsToBake.length = 0;
+  }
+
   destroy(): void {
     for (const obj of this.createdObjects) {
       obj.destroy();
     }
     this.createdObjects.length = 0;
+    this.staticGraphicsToBake.length = 0;
     this.waterSurfaces.length = 0;
     this.waterfallFlows.length = 0;
     this.lanternRigs.length = 0;
@@ -750,7 +797,8 @@ export class HollowBloomArtLayer {
 
     for (const wf of cascades) {
       // Natural cave-ceiling rock fissure & overhanging root framing at y ≈ 0..56
-      const fissureGfx = this.track(this.scene.add.graphics().setDepth(-1.05));
+      const fissureGfx = this.scene.add.graphics().setDepth(-1.05);
+      this.staticGraphicsToBake.push(fissureGfx);
       fissureGfx.fillStyle(0x070a1b, 0.96);
       fissureGfx.fillEllipse(wf.x, wf.spoutY + 6, wf.width * 1.35, 36);
       fissureGfx.fillStyle(0x1b2442, 0.92);
@@ -805,7 +853,7 @@ export class HollowBloomArtLayer {
           .setAlpha(0.42)
           .setDepth(-1.7)
       );
-      this.waterfallFlows.push({ sprite: backStream, vy: 140 });
+      this.waterfallFlows.push({ sprite: backStream, vy: 140, x: wf.x });
 
       // Translucent cyan-violet mid stream
       const midStream = this.track(
@@ -816,7 +864,7 @@ export class HollowBloomArtLayer {
           .setAlpha(0.36)
           .setDepth(-1.5)
       );
-      this.waterfallFlows.push({ sprite: midStream, vy: 185 });
+      this.waterfallFlows.push({ sprite: midStream, vy: 185, x: wf.x });
 
       // Crisp fast white foam core streaks
       const frontStreaks = this.track(
@@ -826,7 +874,7 @@ export class HollowBloomArtLayer {
           .setAlpha(0.74)
           .setDepth(-1.35)
       );
-      this.waterfallFlows.push({ sprite: frontStreaks, vy: 235 });
+      this.waterfallFlows.push({ sprite: frontStreaks, vy: 235, x: wf.x });
 
       // Falling mist droplets along the cascade
       for (let d = 0; d < 6; d += 1) {
@@ -891,7 +939,8 @@ export class HollowBloomArtLayer {
 
     // 2. LIVING POOLS (Spore Depths): natural banks, reflections, underwater rays & aquatic lotus flora
     for (const wz of waterZones) {
-      const basin = this.track(this.scene.add.graphics().setDepth(-0.8));
+      const basin = this.scene.add.graphics().setDepth(-0.8);
+      this.staticGraphicsToBake.push(basin);
       basin.fillGradientStyle(0x0c4f69, 0x0c4f69, 0x051829, 0x051829, 0.58, 0.58, 0.88, 0.88);
       basin.fillRect(wz.x, wz.y, wz.width, wz.height);
 
@@ -979,9 +1028,9 @@ export class HollowBloomArtLayer {
           .setBlendMode(Phaser.BlendModes.ADD)
           .setDepth(6.7)
       );
-      this.waterSurfaces.push({ sprite: surfaceA, vx: 24, baseY: wz.y - 5 });
-      this.waterSurfaces.push({ sprite: surfaceB, vx: -18, baseY: wz.y - 2 });
-      this.waterSurfaces.push({ sprite: surfaceC, vx: 38, baseY: wz.y - 7 });
+      this.waterSurfaces.push({ sprite: surfaceA, vx: 24, baseY: wz.y - 5, x: wz.x, width: wz.width });
+      this.waterSurfaces.push({ sprite: surfaceB, vx: -18, baseY: wz.y - 2, x: wz.x, width: wz.width });
+      this.waterSurfaces.push({ sprite: surfaceC, vx: 38, baseY: wz.y - 7, x: wz.x, width: wz.width });
 
       // Underwater sunken ruin arches & gentle rising spore bubbles in Spore Depths
       if (bloomReady) {
@@ -1175,6 +1224,15 @@ export class HollowBloomArtLayer {
         });
       }
 
+      const vineRt = this.scene.add
+        .renderTexture(-40, 0, 80, h + 16)
+        .setOrigin(0, 0);
+      vineRt.beginDraw();
+      vineRt.batchDraw(vineGfx, 40, 0);
+      vineRt.endDraw();
+      vineGfx.destroy();
+      vineContainer.addAt(vineRt, 0);
+
       this.swayingFlora.push({
         sprite: vineContainer,
         baseAngle: 0,
@@ -1198,7 +1256,14 @@ export class HollowBloomArtLayer {
         sideGfx.lineStyle(Math.max(1.5, 3.2 * (1 - t0 * 0.4)), 0x2a3b52, 0.78);
         sideGfx.lineBetween(x0, t0 * sideH, x1, t1 * sideH);
       }
-      sideContainer.add(sideGfx);
+      const sideRt = this.scene.add
+        .renderTexture(-20, 0, 40, sideH + 8)
+        .setOrigin(0, 0);
+      sideRt.beginDraw();
+      sideRt.batchDraw(sideGfx, 20, 0);
+      sideRt.endDraw();
+      sideGfx.destroy();
+      sideContainer.add(sideRt);
       this.swayingFlora.push({
         sprite: sideContainer,
         baseAngle: 0,
@@ -1242,7 +1307,8 @@ export class HollowBloomArtLayer {
         continue;
       }
 
-      const bodyGfx = this.track(this.scene.add.graphics().setDepth(1.0));
+      const bodyGfx = this.scene.add.graphics().setDepth(1.0);
+      this.staticGraphicsToBake.push(bodyGfx);
       bodyGfx.fillGradientStyle(0x18293b, 0x18293b, 0x07101c, 0x07101c, 0.98, 0.98, 0.99, 0.99);
       bodyGfx.fillRect(b.left, b.top, b.width, b.height);
 
