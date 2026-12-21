@@ -91,12 +91,20 @@ export type SyncedPlayerSnapshot = {
 
 export type SyncedEnemySnapshot = {
   id: string;
+  species?: "sentinel" | "pebble_tumbler" | "lantern_mite";
   x: number;
   y: number;
   vx: number;
+  vy?: number;
   facing: -1 | 1;
   mode: "patrol" | "alert" | "stunned";
   stunRemainingMs: number;
+  hp?: number;
+  maxHp?: number;
+  animState?: string;
+  hitSeq?: number;
+  stompSeq?: number;
+  flashActive?: boolean;
 };
 
 export type PersistentWorldStateSnapshot = {
@@ -139,6 +147,72 @@ export type EchoClawSwingBroadcast = {
   }>;
 };
 
+export type BossStateName =
+  | "dormant"
+  | "entrance"
+  | "idle"
+  | "stalking"
+  | "attack_windup"
+  | "cleave"
+  | "leap"
+  | "slam"
+  | "projectile_charge"
+  | "projectile_release"
+  | "recovery"
+  | "phase_transition"
+  | "staggered"
+  | "defeated";
+
+export type BossAttackKind =
+  | "none"
+  | "void_stalk"
+  | "crimson_cleave"
+  | "falling_ruin"
+  | "ember_rend"
+  | "predators_fury";
+
+export type SyncedBossProjectile = {
+  id: string;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  radius: number;
+};
+
+export type SyncedBossSnapshot = {
+  id: string;
+  name: string;
+  title: string;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  facing: -1 | 1;
+  hp: number;
+  maxHp: number;
+  phase: 1 | 2 | 3;
+  state: BossStateName;
+  attackKind: BossAttackKind;
+  stateTimerMs: number;
+  targetLandingX?: number;
+  targetLandingY?: number;
+  shockwaveX?: number;
+  shockwaveRadius?: number;
+  hitSeq: number;
+  attackSeq: number;
+  vulnerable: boolean;
+  projectiles: SyncedBossProjectile[];
+};
+
+export type DroppedShardSnapshot = {
+  id: string;
+  x: number;
+  y: number;
+  spawnX: number;
+  spawnY: number;
+};
+
 export type WorldSnapshot = {
   serverTime: number;
   roomId: string;
@@ -159,7 +233,10 @@ export type WorldSnapshot = {
   };
   discoveredSecrets: string[];
   worldState: PersistentWorldStateSnapshot;
+  droppedShards?: DroppedShardSnapshot[];
   enemies: SyncedEnemySnapshot[];
+  boss?: SyncedBossSnapshot | null;
+  bossArenaLocked?: boolean;
   listener: SyncedListenerSnapshot | null;
   sharedHealth: {
     currentHalfHearts: number;
@@ -205,6 +282,7 @@ export type WorldSnapshot = {
     totalShardsCollected: number;
     spentShards: number;
     purchasedIds: string[];
+    equippedWeaponStyle?: "claw" | "echo_sword" | "echo_dagger";
   };
   trapSync?: {
     simTimeMs: number;
@@ -234,7 +312,8 @@ export type CoopHeadPatBroadcast = {
 
 export type GameplaySyncCallbacks = {
   onSnapshot: (snapshot: WorldSnapshot) => void;
-  onHurt: (payload: { source: string; respawn?: { x: number; y: number } }) => void;
+  onHurt: (payload: { source: string; respawn?: { x: number; y: number }; knockbackDir?: -1 | 1 }) => void;
+  onStompBounce?: (payload: { enemyId: string; x: number; y: number }) => void;
   onInteractionEffect: (effect: string) => void;
   onEchoClawSwing?: (swing: EchoClawSwingBroadcast) => void;
   onCoopHeadPat?: (event: CoopHeadPatBroadcast) => void;
@@ -250,6 +329,7 @@ export type GameplaySyncCallbacks = {
   }) => void;
   onRoomTransition: (payload: RoomTransitionPayload) => void;
   onShopOpened?: (payload: { npcName: string; greeting: string }) => void;
+  onShopReaction?: (kind: string) => void;
   onPartnerConnection: (info: {
     connected: boolean;
     reconnecting: boolean;
@@ -285,10 +365,24 @@ export class GameplaySync {
     this.unsubscribers.push(
       this.room.onMessage(
         "player_hurt",
-        (payload: { source?: string; respawn?: { x: number; y: number } }) => {
+        (payload: { source?: string; respawn?: { x: number; y: number }; knockbackDir?: -1 | 1 }) => {
           this.callbacks.onHurt({
             source: payload?.source ?? "hazard",
             respawn: payload?.respawn,
+            knockbackDir: payload?.knockbackDir,
+          });
+        }
+      )
+    );
+
+    this.unsubscribers.push(
+      this.room.onMessage(
+        "player_stomp_bounce",
+        (payload: { enemyId?: string; x?: number; y?: number }) => {
+          this.callbacks.onStompBounce?.({
+            enemyId: payload?.enemyId ?? "",
+            x: payload?.x ?? 0,
+            y: payload?.y ?? 0,
           });
         }
       )
@@ -415,6 +509,14 @@ export class GameplaySync {
       })
     );
 
+    this.unsubscribers.push(
+      this.room.onMessage("shop_reaction", (payload: { kind?: string }) => {
+        if (payload?.kind) {
+          this.callbacks.onShopReaction?.(payload.kind);
+        }
+      })
+    );
+
     const handleLeave = () => {
       if (!this.leavingIntentionally) {
         this.callbacks.onDisconnected();
@@ -476,6 +578,10 @@ export class GameplaySync {
 
   sendShopPurchase(itemId: string): void {
     this.room.send("shop_purchase_request", { itemId });
+  }
+
+  sendShopEquipStyle(style: "claw" | "echo_sword" | "echo_dagger"): void {
+    this.room.send("shop_equip_style", { style });
   }
 
   sendDevInvulnerable(enabled: boolean): void {

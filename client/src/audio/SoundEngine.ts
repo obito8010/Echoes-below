@@ -203,6 +203,52 @@ class SoundEngineImpl {
     );
   }
 
+  public playBossCue(
+    kind: "entrance" | "windup" | "cleave" | "slam" | "projectile" | "hit" | "phase" | "defeat"
+  ): void {
+    const ctx = this.ctx;
+    const sfx = this.sfxGain;
+    if (!ctx || !sfx || !this.isUnlocked()) {
+      return;
+    }
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    if (kind === "entrance" || kind === "phase") {
+      osc.type = "sawtooth";
+      osc.frequency.setValueAtTime(kind === "phase" ? 110 : 82, now);
+      osc.frequency.exponentialRampToValueAtTime(48, now + 0.55);
+      gain.gain.setValueAtTime(0.16, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.58);
+      osc.connect(gain);
+      gain.connect(sfx);
+      osc.start(now);
+      osc.stop(now + 0.6);
+    } else if (kind === "slam" || kind === "defeat") {
+      osc.type = "triangle";
+      osc.frequency.setValueAtTime(kind === "defeat" ? 160 : 120, now);
+      osc.frequency.exponentialRampToValueAtTime(34, now + (kind === "defeat" ? 0.85 : 0.35));
+      gain.gain.setValueAtTime(kind === "defeat" ? 0.2 : 0.18, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + (kind === "defeat" ? 0.88 : 0.36));
+      osc.connect(gain);
+      gain.connect(sfx);
+      osc.start(now);
+      osc.stop(now + (kind === "defeat" ? 0.9 : 0.38));
+    } else {
+      osc.type = kind === "hit" ? "square" : "triangle";
+      const startHz = kind === "windup" ? 180 : kind === "projectile" ? 340 : kind === "cleave" ? 260 : 210;
+      const endHz = kind === "windup" ? 280 : kind === "projectile" ? 140 : 95;
+      osc.frequency.setValueAtTime(startHz, now);
+      osc.frequency.exponentialRampToValueAtTime(endHz, now + 0.16);
+      gain.gain.setValueAtTime(0.11, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
+      osc.connect(gain);
+      gain.connect(sfx);
+      osc.start(now);
+      osc.stop(now + 0.19);
+    }
+  }
+
   private flushUnlockCallbacks(): void {
     for (const cb of this.unlockCallbacks) {
       cb();

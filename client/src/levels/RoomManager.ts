@@ -3,6 +3,9 @@ import { RoomAudioManager } from "../audio/RoomAudioManager";
 import { FollowCamera } from "../camera/FollowCamera";
 import { ListenerView } from "../enemies/ListenerView";
 import { SentinelView } from "../enemies/SentinelView";
+import { PebbleTumblerView, type RoomEnemyView } from "../enemies/PebbleTumblerView";
+import { LanternMiteView } from "../enemies/LanternMiteView";
+import { CorruptedKipBossView } from "../enemies/CorruptedKipBossView";
 import { CoopObjectsView } from "../interactions/CoopObjectsView";
 import type { WorldSnapshot } from "../network/GameplaySync";
 import { PlatformCollision } from "../physics/PlatformCollision";
@@ -24,6 +27,7 @@ import {
 } from "./ShelterAssetManifest";
 import { ShelterArtLayer, type ShelterDiagnostics } from "./ShelterArtLayer";
 import { ShopArtLayer } from "./ShopArtLayer";
+import type { FinneasReactionKind } from "../shop/FinneasNpcView";
 import { TiledMapLoader } from "./TiledMapLoader";
 import { getClientRoomBlueprint } from "./WorldBlueprints";
 
@@ -49,7 +53,9 @@ export type LoadedRoom = {
   blueprint: RoomBlueprint;
   objectsView: CoopObjectsView;
   trapsView: PassageTrapsView;
-  enemies: Map<string, SentinelView>;
+  enemies: Map<string, RoomEnemyView>;
+  bossView: CorruptedKipBossView | null;
+  hollowBloomArt: HollowBloomArtLayer | null;
   listenerView: ListenerView | null;
   getDebugInfo: () => RoomRenderDebugInfo;
   triggerInteractionEffect: (effect: string, listenerX?: number) => void;
@@ -71,6 +77,11 @@ export class RoomManager {
   private readonly tiledLoader = new TiledMapLoader();
   private readonly blueprintCache = new Map<string, RoomBlueprint>();
   private activeRoom: LoadedRoom | null = null;
+  private shopOpen = false;
+
+  setShopOpen(open: boolean): void {
+    this.shopOpen = open;
+  }
 
   constructor(
     private readonly scene: Phaser.Scene,
@@ -163,7 +174,8 @@ export class RoomManager {
         blueprint.worldWidth,
         blueprint.worldHeight,
         blueprint.colliders,
-        blueprint.npc ? { x: blueprint.npc.x, y: blueprint.npc.y } : { x: 910, y: 580 }
+        blueprint.npc ? { x: blueprint.npc.x, y: blueprint.npc.y } : { x: 960, y: 580 },
+        blueprint.breakableProps ?? []
       );
     } else if (isPassage) {
       await ensureShelterAssetsLoaded(this.scene);
@@ -259,9 +271,15 @@ export class RoomManager {
       this.collision
     );
 
-    const enemies = new Map<string, SentinelView>();
+    const enemies = new Map<string, RoomEnemyView>();
     for (const e of blueprint.enemies) {
-      enemies.set(e.id, new SentinelView(this.scene, e.startX, e.y));
+      if (e.species === "pebble_tumbler") {
+        enemies.set(e.id, new PebbleTumblerView(this.scene, e, { hollowBloom: isHollowBloom }));
+      } else if (e.species === "lantern_mite") {
+        enemies.set(e.id, new LanternMiteView(this.scene, e, { hollowBloom: isHollowBloom }));
+      } else {
+        enemies.set(e.id, new SentinelView(this.scene, e.startX, e.y));
+      }
     }
 
     const listenerView = blueprint.listener
@@ -272,11 +290,15 @@ export class RoomManager {
         )
       : null;
 
+    const bossView = isHollowBloom ? new CorruptedKipBossView(this.scene) : null;
+
     const loaded: LoadedRoom = {
       blueprint,
       objectsView,
       trapsView,
       enemies,
+      bossView,
+      hollowBloomArt,
       listenerView,
       getDebugInfo: () => ({
         roomId: blueprint.roomId,
@@ -290,7 +312,17 @@ export class RoomManager {
       triggerInteractionEffect: (effect: string, listenerX?: number) => {
         if (effect === "npc_talk" || effect === "shop_open") {
           shelterArt?.playCaretakerReaction(listenerX);
-          shopArt?.playReaction();
+          shopArt?.playReaction("shop_open");
+        } else if (
+          effect === "shop_close" ||
+          effect === "select_echo_sword" ||
+          effect === "select_echo_dagger" ||
+          effect === "select_echo_amplifier" ||
+          effect === "select_heart_container" ||
+          effect === "purchase_success" ||
+          effect === "purchase_fail"
+        ) {
+          shopArt?.playReaction(effect as FinneasReactionKind);
         } else if (effect === "echo_nest_heal") {
           shelterArt?.playEchoNestPulse();
           objectsView.playCrystalPulse(listenerX);
@@ -304,6 +336,19 @@ export class RoomManager {
       onSnapshot: (snapshot: WorldSnapshot) => {
         drownedArchivesArt?.applySnapshot(snapshot);
         shatteredCanopyArt?.applySnapshot(snapshot);
+        shopArt?.syncBreakableProps(new Set(snapshot.worldState?.openedShortcuts ?? []));
+        if (bossView && snapshot.boss) {
+          bossView.applySnapshot(snapshot.boss);
+          if (hollowBloomArt) {
+            const mode =
+              snapshot.boss.state === "defeated"
+                ? "purified"
+                : snapshot.boss.state === "dormant"
+                ? "dormant"
+                : "active";
+            hollowBloomArt.setArenaCorruptedState(mode, snapshot.boss.phase);
+          }
+        }
       },
       updateVisuals: (
         time: number,
@@ -313,7 +358,17 @@ export class RoomManager {
       ) => {
         awakeningArt?.update(deltaMs, localFocus, partnerFocus);
         shelterArt?.update(deltaMs, localFocus, partnerFocus);
-        shopArt?.update(deltaMs);
+        let nearestShopDist = 999;
+        if (shopArt && blueprint.npc) {
+          const d1 = localFocus
+            ? Math.hypot(localFocus.x - blueprint.npc.x, localFocus.y - blueprint.npc.y)
+            : 999;
+          const d2 = partnerFocus
+            ? Math.hypot(partnerFocus.x - blueprint.npc.x, partnerFocus.y - blueprint.npc.y)
+            : 999;
+          nearestShopDist = Math.min(d1, d2);
+        }
+        shopArt?.update(deltaMs, nearestShopDist, this.shopOpen);
         passageArt?.update(deltaMs);
         hollowBloomArt?.update(deltaMs);
         drownedArchivesArt?.update(deltaMs, blueprint.currentZones, trapsView.getSimTimeMs());
@@ -322,6 +377,7 @@ export class RoomManager {
         for (const enemy of enemies.values()) {
           enemy.update(time, deltaMs);
         }
+        bossView?.update(time, deltaMs);
         listenerView?.update(deltaMs);
       },
       unload: () => {
@@ -340,6 +396,7 @@ export class RoomManager {
           enemy.destroy();
         }
         enemies.clear();
+        bossView?.destroy();
         for (const obj of ownedDisplayObjects) {
           obj.destroy();
         }

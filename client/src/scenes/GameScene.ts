@@ -27,7 +27,11 @@ import {
 } from "../controls/KeyboardInput";
 import { TouchInputController } from "../controls/TouchInputController";
 import { spawnPebbleArcVisual, spawnSoundWaveVisual } from "../enemies/ListenerView";
-import type { RectBounds, RoomBlueprint, WaterZoneSpec } from "../levels/LevelTypes";
+import { PebbleTumblerView } from "../enemies/PebbleTumblerView";
+import { LanternMiteView } from "../enemies/LanternMiteView";
+import { BossHealthBar } from "../ui/BossHealthBar";
+import { spawnFloatingShardValue } from "../interactions/CoopObjectsView";
+import { getEchoShardValueByVariant, type RectBounds, type RoomBlueprint, type WaterZoneSpec } from "../levels/LevelTypes";
 import { RoomManager, type LoadedRoom } from "../levels/RoomManager";
 import {
   TeamSession,
@@ -57,7 +61,7 @@ import {
 } from "../physics/PlatformCollision";
 import { mobileOrientationGuard } from "../ui/MobileOrientationGuard";
 import { SettingsStore } from "../ui/SettingsStore";
-import { ShopOverlay } from "../ui/ShopOverlay";
+import { ShopOverlay, type WeaponStyleId } from "../ui/ShopOverlay";
 import { WorldDiscoveryStorage } from "../levels/WorldDiscoveryStorage";
 import { WorldMapOverlay } from "../ui/WorldMapOverlay";
 import { getShopCharmItem } from "../shop/ShopCatalog";
@@ -130,6 +134,7 @@ export class GameScene extends Phaser.Scene {
   private gameplaySync: GameplaySync | null = null;
 
   private pendingServerHurt = false;
+  private pendingLocalHurtBySlot: Record<1 | 2, boolean> = { 1: false, 2: false };
   private pendingServerInteract = false;
   private lastListenerState: ListenerState | null = null;
   private listenerCueCooldownMs = 0;
@@ -139,8 +144,11 @@ export class GameScene extends Phaser.Scene {
   private localCheckpointId: string | null = null;
   private localDiscoveredSecrets = new Set<string>();
   private localCollectedShards = new Set<string>();
+  private localDroppedShards: Array<{ id: string; x: number; y: number; spawnX: number; spawnY: number; pickupGraceMs: number }> = [];
+  private localShardCurrency = 0;
   private localSpentShards = 0;
   private localPurchasedShopItems = new Set<string>();
+  private localEquippedWeaponStyle: WeaponStyleId = "claw";
   private localDiscoveredRegions = new Set<string>(["awakening"]);
   private localOpenedFlags = new Set<string>();
   private localOpenDoors = new Set<string>();
@@ -151,8 +159,10 @@ export class GameScene extends Phaser.Scene {
   private latestWorldSnapshot: WorldSnapshot | null = null;
   private worldMapOverlay: WorldMapOverlay | null = null;
   private shopOverlay: ShopOverlay | null = null;
+  private bossHealthBar: BossHealthBar | null = null;
+  private lastBossBannerState: string = "dormant";
   private latestDynamicHazards: Array<{
-    kind: "spikes" | "crushing_gate" | "rotating_blade" | "water_jet";
+    kind: "spikes" | "crushing_gate" | "rotating_blade" | "water_jet" | "spore_burst";
     hitbox: RectBounds;
   }> = [];
 
@@ -193,6 +203,8 @@ export class GameScene extends Phaser.Scene {
   private hudEchoFillEl: HTMLDivElement | null = null;
   private hudEchoValEl: HTMLSpanElement | null = null;
   private hudShardsEl: HTMLSpanElement | null = null;
+  private hudShardsPillEl: HTMLElement | null = null;
+  private lastDisplayedWallet = -1;
   private hudDevBadgeEl: HTMLSpanElement | null = null;
   private hudPromptEl: HTMLDivElement | null = null;
   private hudBannerEl: HTMLDivElement | null = null;
@@ -242,9 +254,13 @@ export class GameScene extends Phaser.Scene {
     this.localDoorOpen = false;
     this.localCheckpointId = null;
     this.localDiscoveredSecrets.clear();
+    this.localDroppedShards = [];
     this.localCollectedShards.clear();
+    this.localShardCurrency = 0;
     this.localSpentShards = 0;
+    this.lastDisplayedWallet = -1;
     this.localPurchasedShopItems.clear();
+    this.localEquippedWeaponStyle = "claw";
     const savedDiscovery = WorldDiscoveryStorage.load();
     this.localDiscoveredRegions = new Set<string>([
       "awakening",
@@ -303,7 +319,28 @@ export class GameScene extends Phaser.Scene {
     this.shopOverlay = new ShopOverlay({
       parent: this.hudRoot ?? document.body,
       onPurchase: (itemId) => this.handleShopPurchase(itemId),
-      onClose: () => this.shopOverlay?.close(),
+      onSelectItem: (itemId) => {
+        this.roomManager.getActiveRoom()?.triggerInteractionEffect(`select_${itemId}`);
+      },
+      onEquipWeaponStyle: (style) => {
+        this.localEquippedWeaponStyle = style;
+        this.gameplaySync?.sendShopEquipStyle(style);
+        this.roomManager.getActiveRoom()?.triggerInteractionEffect(`select_${style}`);
+      },
+      getEquippedWeaponStyle: () =>
+        this.latestWorldSnapshot?.shopState?.equippedWeaponStyle ??
+        this.localEquippedWeaponStyle,
+      onAdviceOpened: () => {
+        this.roomManager.getActiveRoom()?.triggerInteractionEffect("select_echo_amplifier");
+      },
+      onBrowseOpened: () => {
+        this.roomManager.getActiveRoom()?.triggerInteractionEffect("shop_open");
+      },
+      onClose: () => {
+        this.shopOverlay?.close();
+        this.roomManager.setShopOpen(false);
+        this.roomManager.getActiveRoom()?.triggerInteractionEffect("shop_close");
+      },
     });
     this.unsubscribeUiSettings = SettingsStore.subscribe(() => {
       this.isMobileUi = isMobileTouchUiEnabled();
@@ -355,6 +392,22 @@ export class GameScene extends Phaser.Scene {
       { x: localSprite.x, y: localSprite.y },
       partnerPos
     );
+
+    if (activeRoom.blueprint.roomId === "room_04") {
+      const zone =
+        localSprite.y > 1090
+          ? "depths"
+          : localSprite.x >= 4180
+            ? "arena"
+            : localSprite.x >= 2700 && localSprite.x <= 3460
+              ? "greenhouse"
+              : Math.abs(localSprite.x - 1475) < 220 ||
+                  Math.abs(localSprite.x - 2475) < 180 ||
+                  Math.abs(localSprite.x - 3520) < 160
+                ? "waterfall"
+                : "forest";
+      this.roomAudio.setHollowBloomZone(zone);
+    }
 
     if (!this.isTransitioning) {
       this.latestDynamicHazards = activeRoom.trapsView.update(
@@ -462,6 +515,26 @@ export class GameScene extends Phaser.Scene {
               payload.respawn.x,
               payload.respawn.y
             );
+          } else if (payload.knockbackDir && this.localActor) {
+            const sp = this.localActor.controller.getSprite();
+            const body = sp.body as Phaser.Physics.Arcade.Body | null;
+            if (body) {
+              body.setVelocity(payload.knockbackDir * 195, -165);
+            }
+            sp.setTint(0xfca5a5);
+            this.time.delayedCall(180, () => {
+              if (sp.active) sp.clearTint();
+            });
+          }
+        },
+        onStompBounce: (payload) => {
+          if (this.localActor) {
+            const sp = this.localActor.controller.getSprite();
+            const body = sp.body as Phaser.Physics.Arcade.Body | null;
+            if (body) {
+              body.setVelocityY(-460);
+            }
+            GameSoundEffects.playDoubleJump(payload.x || sp.x, sp.x);
           }
         },
         onInteractionEffect: (effect) => {
@@ -496,11 +569,15 @@ export class GameScene extends Phaser.Scene {
             );
           }
           const npcId = active?.blueprint.npc?.id;
+          this.roomManager.setShopOpen(true);
           this.shopOverlay?.open(
             this.latestWorldSnapshot,
             payload.greeting,
             npcId === "r5_shopkeeper" ? "archives" : "sanctuary"
           );
+        },
+        onShopReaction: (kind) => {
+          this.roomManager.getActiveRoom()?.triggerInteractionEffect(kind);
         },
         onCheckpointActivated: () => {
           const listenerX = this.localActor?.controller.getSprite().x ?? 0;
@@ -640,6 +717,19 @@ export class GameScene extends Phaser.Scene {
       if (this.soloSecondaryActor) {
         this.updateLocalCoopWorld(loaded, this.localActor, this.soloSecondaryActor);
       }
+      if (typeof window !== "undefined") {
+        const qp = new URLSearchParams(window.location.search);
+        const testShards = Number(qp.get("testShards") ?? "0");
+        if (Number.isFinite(testShards) && testShards > 0) {
+          this.localShardCurrency = Math.floor(testShards);
+          this.updateVitalsHud();
+        }
+        if (qp.get("testShopOpen") === "1" && bp.npc?.id === "r2_shopkeeper") {
+          this.roomManager.setShopOpen(true);
+          loaded.triggerInteractionEffect("shop_open", sxA);
+          this.shopOverlay?.open(this.latestWorldSnapshot, undefined, "sanctuary");
+        }
+      }
     }
 
     this.isRoomReady = true;
@@ -770,6 +860,29 @@ export class GameScene extends Phaser.Scene {
     );
     const localX = this.localActor?.controller.getSprite().x;
     this.roomManager.applySnapshot(snapshot, localX);
+    this.bossHealthBar?.sync(snapshot.boss ?? null);
+    if (snapshot.boss) {
+      if (snapshot.boss.state === "entrance" && this.lastBossBannerState === "dormant") {
+        this.showBanner("THE CORRUPTED KIP — THE VOID STALKER");
+      } else if (
+        snapshot.boss.state === "phase_transition" &&
+        this.lastBossBannerState !== "phase_transition"
+      ) {
+        this.showBanner(
+          snapshot.boss.phase === 3
+            ? "VOID FRENZY — CORRUPTION OVERLOAD!"
+            : "CORRUPTION AWAKENS — PHASE II!"
+        );
+      } else if (
+        snapshot.boss.state === "defeated" &&
+        this.lastBossBannerState !== "defeated"
+      ) {
+        this.showBanner("THE CORRUPTED KIP DEFEATED — Bloomwarden Arena Purified! (+25 Echo Shards)");
+      }
+      this.lastBossBannerState = snapshot.boss.state;
+    } else {
+      this.lastBossBannerState = "dormant";
+    }
     if (this.worldMapOverlay?.isOpen()) {
       this.worldMapOverlay.render(snapshot);
     }
@@ -1419,20 +1532,33 @@ export class GameScene extends Phaser.Scene {
           this.showBanner("Blocked from this side — find another route.");
         }
       } else if (nearLever) {
-        this.localOpenedFlags.add(nearLever.flagId);
-        activeRoom.triggerInteractionEffect("lever_pulled", sprite.x);
-        this.showBanner("Ancient Lever Pulled!");
+        const reqs = nearLever.requiredTimedFlags ?? [];
+        const allReady = reqs.every((f) => activeRoom.trapsView.isGearFlagActive(f));
+        if (reqs.length > 0 && !allReady) {
+          this.showBanner("Awaken both Greenhouse Bloom Resonators first!");
+        } else {
+          this.localOpenedFlags.add(nearLever.flagId);
+          activeRoom.triggerInteractionEffect("lever_pulled", sprite.x);
+          this.showBanner(
+            nearLever.flagId === "lever_overgrowth_east"
+              ? "Three Bloom Resonators Aligned — Eastern Gate Unsealed!"
+              : "Ancient Lever Pulled!"
+          );
+        }
       } else if (nearGearSwitch) {
-        activeRoom.trapsView.triggerGearSwitchLocal(
-          nearGearSwitch.flagId,
-          nearGearSwitch.timedDurationMs ?? 11000
-        );
+        const dur = nearGearSwitch.timedDurationMs ?? 11000;
+        activeRoom.trapsView.triggerGearSwitchLocal(nearGearSwitch.flagId, dur);
         GameSoundEffects.playCrystalPulse(nearGearSwitch.x, sprite.x);
-        this.showBanner("Crusher Disabled — 11 Seconds!");
+        this.showBanner(
+          nearGearSwitch.flagId.startsWith("bloom_res")
+            ? `Bloom Resonator Awakened — ${Math.round(dur / 1000)}s!`
+            : "Crusher Disabled — 11 Seconds!"
+        );
       } else if (nearNpc && bp.npc) {
         if (bp.npc.id === "r2_shopkeeper" || bp.npc.id === "r5_shopkeeper") {
           activeRoom.triggerInteractionEffect("shop_open", sprite.x);
           GameSoundEffects.playCaretakerChime(bp.npc.x, sprite.x);
+          this.roomManager.setShopOpen(true);
           this.shopOverlay?.open(
             this.latestWorldSnapshot,
             undefined,
@@ -1510,7 +1636,17 @@ export class GameScene extends Phaser.Scene {
       envMode !== "swimming" &&
       this.localAttackCooldownBySlot[actor.slot] <= 0
     ) {
-      this.localAttackCooldownBySlot[actor.slot] = 260;
+      const activeStyle =
+        this.localEquippedWeaponStyle === "echo_sword" &&
+        this.localPurchasedShopItems.has("echo_sword")
+          ? "echo_sword"
+          : this.localEquippedWeaponStyle === "echo_dagger" &&
+              this.localPurchasedShopItems.has("echo_dagger")
+            ? "echo_dagger"
+            : "claw";
+      const hasAmplifier = this.localPurchasedShopItems.has("echo_amplifier");
+      this.localAttackCooldownBySlot[actor.slot] =
+        activeStyle === "echo_dagger" ? 165 : activeStyle === "echo_sword" ? 290 : 260;
       const curFacing = actor.lastFacing;
       const dir = this.resolveAttackDirection(
         ctrl.movement.moveX,
@@ -1521,7 +1657,18 @@ export class GameScene extends Phaser.Scene {
       const isAmber = actor.id === "character_a";
       GameSoundEffects.playClawSlash(isAmber, sprite.x, sprite.x);
 
-      const hitbox = computeLocalClawHitbox(sprite.x, sprite.y, dir, curFacing);
+      const baseHitbox = computeLocalClawHitbox(sprite.x, sprite.y, dir, curFacing);
+      const styleScale = activeStyle === "echo_sword" ? 1.18 : activeStyle === "echo_dagger" ? 0.82 : 1.0;
+      const ampScale = hasAmplifier ? 1.18 : 1.0;
+      const reachScale = styleScale * ampScale;
+      const hCx = baseHitbox.left + baseHitbox.width * 0.5;
+      const hCy = baseHitbox.top + baseHitbox.height * 0.5;
+      const hitbox = {
+        left: hCx - (baseHitbox.width * reachScale) * 0.5,
+        top: hCy - (baseHitbox.height * reachScale) * 0.5,
+        width: baseHitbox.width * reachScale,
+        height: baseHitbox.height * reachScale,
+      };
       const hits: Array<{ x: number; y: number }> = [];
 
       const dummies =
@@ -1664,6 +1811,111 @@ export class GameScene extends Phaser.Scene {
         GameSoundEffects.playClawHit(isAmber, hitGear.x, sprite.x);
       }
 
+      for (const prop of bp.breakableProps ?? []) {
+        const flag = `broken_prop:${prop.id}`;
+        if (this.localOpenedFlags.has(flag)) continue;
+        const propBox = {
+          left: prop.x - prop.width * 0.5,
+          top: prop.y - prop.height,
+          width: prop.width,
+          height: prop.height,
+        };
+        if (combatRectsOverlap(hitbox, propBox)) {
+          this.localOpenedFlags.add(flag);
+          hits.push({ x: prop.x, y: prop.y - prop.height * 0.5 });
+          GameSoundEffects.playClawHit(isAmber, prop.x, sprite.x);
+          for (let s = 0; s < prop.shardDrop; s += 1) {
+            const dropId = `${prop.id}_drop_${s + 1}`;
+            if (this.localCollectedShards.has(dropId)) continue;
+            const offset = prop.shardDrop === 2 ? (s === 0 ? -24 : 24) : 14;
+            const dropX = Phaser.Math.Clamp(prop.x + offset, 80, 1200);
+            let groundTop = prop.y;
+            for (const c of bp.colliders) {
+              if (dropX >= c.left + 8 && dropX <= c.left + c.width - 8 && c.top >= prop.y - 8 && c.top <= groundTop) {
+                groundTop = c.top;
+              }
+            }
+            this.localDroppedShards.push({
+              id: dropId,
+              x: dropX,
+              y: groundTop - 18,
+              spawnX: prop.x,
+              spawnY: prop.y - 20,
+              pickupGraceMs: 850,
+            });
+          }
+          activeRoom.objectsView.syncDroppedShards(
+            this.localDroppedShards,
+            this.localCollectedShards,
+            sprite.x
+          );
+        }
+      }
+
+      for (const enemyView of activeRoom.enemies.values()) {
+        if (
+          !(enemyView instanceof PebbleTumblerView) &&
+          !(enemyView instanceof LanternMiteView)
+        ) {
+          continue;
+        }
+        if (enemyView.isDefeated()) {
+          continue;
+        }
+        const eb = enemyView.getHitbox();
+        const overlaps =
+          hitbox.left < eb.x + eb.width &&
+          hitbox.left + hitbox.width > eb.x &&
+          hitbox.top < eb.y + eb.height &&
+          hitbox.top + hitbox.height > eb.y;
+        if (!overlaps) {
+          continue;
+        }
+        const ec = enemyView.getCenter();
+        if (this.isLineBlockedByColliders(sprite.x, sprite.y - 24, ec.x, ec.y, bp.colliders)) {
+          continue;
+        }
+        if (enemyView.applyLocalHit(sprite.x)) {
+          if (activeStyle === "echo_sword") {
+            enemyView.applyLocalHit(sprite.x);
+          }
+          this.localEchoMeter = Math.min(100, this.localEchoMeter + (hasAmplifier ? 26 : 18));
+          hits.push({ x: ec.x, y: ec.y });
+          GameSoundEffects.playClawHit(isAmber, ec.x, sprite.x);
+        }
+      }
+
+      if (activeRoom.bossView && !activeRoom.bossView.isDefeated()) {
+        const bb = activeRoom.bossView.getHitbox();
+        const bossOverlaps =
+          hitbox.left < bb.left + bb.width &&
+          hitbox.left + hitbox.width > bb.left &&
+          hitbox.top < bb.top + bb.height &&
+          hitbox.top + hitbox.height > bb.top;
+        const bcx = bb.left + bb.width * 0.5;
+        const bcy = bb.top + bb.height * 0.5;
+        if (
+          bossOverlaps &&
+          !this.isLineBlockedByColliders(sprite.x, sprite.y - 24, bcx, bcy, bp.colliders)
+        ) {
+          const bossDmg = (activeStyle === "echo_sword" ? 3 : 2) + (hasAmplifier ? 1 : 0);
+          const bossRes = activeRoom.bossView.applyLocalHit(sprite.x, bossDmg);
+          if (bossRes.accepted) {
+            this.localEchoMeter = Math.min(100, this.localEchoMeter + (hasAmplifier ? 24 : 16));
+            hits.push({ x: bcx, y: bcy });
+            GameSoundEffects.playClawHit(isAmber, bcx, sprite.x);
+            if (bossRes.defeatedNow) {
+              this.localOpenedFlags.add("boss_r4_corrupted_kip_defeated");
+              if (!this.localOpenedFlags.has("boss_r4_corrupted_kip_rewarded")) {
+                this.localOpenedFlags.add("boss_r4_corrupted_kip_rewarded");
+                this.localShardCurrency += 25;
+              }
+              this.showBanner("THE CORRUPTED KIP DEFEATED — Arena Purified! (+25 Echo Shards)");
+            }
+          }
+        }
+      }
+
       spawnEchoClawSlashFX(this, actor.id, sprite.x, sprite.y, dir, hits);
     }
 
@@ -1712,6 +1964,9 @@ export class GameScene extends Phaser.Scene {
     const headPatMode = this.pendingHeadPatBySlot[actor.slot];
     this.pendingHeadPatBySlot[actor.slot] = null;
 
+    const effectiveHurtRequested = hurtRequested || this.pendingLocalHurtBySlot[actor.slot];
+    this.pendingLocalHurtBySlot[actor.slot] = false;
+
     const animState = actor.animator.update(delta, {
       motion,
       isCrawling: envMode === "crawling" && motion.isGrounded,
@@ -1720,7 +1975,7 @@ export class GameScene extends Phaser.Scene {
         actor.isClimbing &&
         (ctrl.verticalMove !== 0 || ctrl.movement.moveX !== 0),
       isSwimming: envMode === "swimming",
-      hurtRequested,
+      hurtRequested: effectiveHurtRequested,
       interactRequested: triggerInteract,
       attackRequested,
       lowHealth: this.localSharedHalfHearts <= 2,
@@ -1738,6 +1993,26 @@ export class GameScene extends Phaser.Scene {
     }
 
     return animState;
+  }
+
+  private isLineBlockedByColliders(
+    x1: number,
+    y1: number,
+    x2: number,
+    y2: number,
+    colliders: ReadonlyArray<{ left: number; top: number; width: number; height: number }>
+  ): boolean {
+    for (let s = 1; s < 6; s += 1) {
+      const t = s / 6;
+      const sx = x1 + (x2 - x1) * t;
+      const sy = y1 + (y2 - y1) * t;
+      for (const c of colliders) {
+        if (sx >= c.left && sx <= c.left + c.width && sy >= c.top && sy <= c.top + c.height) {
+          return true;
+        }
+      }
+    }
+    return false;
   }
 
   private updateLocalCoopWorld(
@@ -1773,6 +2048,173 @@ export class GameScene extends Phaser.Scene {
           "Echo Resonance faded — strike both Amber and Cyan crystals together!"
         );
       }
+    }
+
+    // Step local Pebble Tumbler & Lantern Mite enemies in Solo / Local 2P
+    const b1 = s1.body as Phaser.Physics.Arcade.Body | null;
+    const b2 = s2.body as Phaser.Physics.Arcade.Body | null;
+    const localEnemyTargets = [
+      { x: s1.x, y: s1.y, vy: b1?.velocity.y ?? 0 },
+      ...(s2 !== s1 ? [{ x: s2.x, y: s2.y, vy: b2?.velocity.y ?? 0 }] : []),
+    ];
+    for (const [enemyId, enemyView] of activeRoom.enemies.entries()) {
+      if (enemyView instanceof PebbleTumblerView || enemyView instanceof LanternMiteView) {
+        enemyView.stepLocal(
+          _deltaMs,
+          localEnemyTargets,
+          (actorIdx, knockbackDir) => {
+            if (this.localHurtCooldownMs > 0) return;
+            this.localHurtCooldownMs = 1400;
+            const victim = actorIdx === 1 && p2 !== p1 ? p2 : p1;
+            this.pendingLocalHurtBySlot[victim.slot] = true;
+            const vSprite = victim.controller.getSprite();
+            const vBody = vSprite.body as Phaser.Physics.Arcade.Body | null;
+            if (vBody) {
+              vBody.setVelocity(knockbackDir * 195, -165);
+            }
+            vSprite.setTint(0xfca5a5);
+            this.time.delayedCall(180, () => {
+              if (vSprite.active) vSprite.clearTint();
+            });
+            GameSoundEffects.playHurt(vSprite.x, s1.x);
+            if (!SettingsStore.get().devUnlimitedHealth) {
+              this.localSharedHalfHearts = Math.max(0, this.localSharedHalfHearts - 1);
+            }
+            if (this.localSharedHalfHearts <= 0) {
+              this.localSharedHalfHearts = 10;
+              this.showBanner("Team Health Depleted — Restored at Checkpoint");
+              const cp = bp.checkpoints.find((c) => c.id === this.localCheckpointId);
+              const fallbackA = cp ? { x: cp.x - 24, y: cp.y } : bp.spawns.default.spawnA;
+              const fallbackB = cp ? { x: cp.x + 24, y: cp.y } : bp.spawns.default.spawnB;
+              p1.controller.resetPosition(fallbackA.x, fallbackA.y);
+              if (p2 !== p1) p2.controller.resetPosition(fallbackB.x, fallbackB.y);
+            }
+          },
+          (actorIdx) => {
+            const stomper = actorIdx === 1 && p2 !== p1 ? p2 : p1;
+            const sBody = stomper.controller.getSprite().body as Phaser.Physics.Arcade.Body | null;
+            if (sBody) {
+              sBody.setVelocityY(-460);
+            }
+            GameSoundEffects.playDoubleJump(stomper.controller.getSprite().x, s1.x);
+          }
+        );
+        if (enemyView.isDefeated() && !this.localOpenedFlags.has(`enemy_drop:${enemyId}`)) {
+          this.localOpenedFlags.add(`enemy_drop:${enemyId}`);
+          const count = enemyView instanceof PebbleTumblerView ? 2 : 1;
+          const center = enemyView.getCenter();
+          const spec = bp.enemies.find((e) => e.id === enemyId);
+          const minX = spec?.minX ?? center.x - 80;
+          const maxX = spec?.maxX ?? center.x + 80;
+          for (let i = 0; i < count; i += 1) {
+            const dropId = `${enemyId}_drop_${i + 1}`;
+            if (this.localCollectedShards.has(dropId)) continue;
+            const spawnY =
+              enemyView instanceof PebbleTumblerView
+                ? center.y - (i === 0 ? 18 : 32)
+                : center.y - 24;
+            const offsetX =
+              count === 2
+                ? i === 0
+                  ? -44
+                  : 44
+                : enemyId.charCodeAt(enemyId.length - 1) % 2 === 0
+                  ? 36
+                  : -36;
+            const dropX = Phaser.Math.Clamp(center.x + offsetX, minX + 16, maxX - 16);
+            let groundTop = spawnY + 24;
+            let found = false;
+            for (const c of bp.colliders) {
+              if (dropX >= c.left + 8 && dropX <= c.left + c.width - 8 && c.top >= spawnY - 8) {
+                if (!found || c.top < groundTop) {
+                  groundTop = c.top;
+                  found = true;
+                }
+              }
+            }
+            this.localDroppedShards.push({
+              id: dropId,
+              x: dropX,
+              y: groundTop - 18,
+              spawnX: center.x,
+              spawnY,
+              pickupGraceMs: 850,
+            });
+          }
+          activeRoom.objectsView.syncDroppedShards(
+            this.localDroppedShards,
+            this.localCollectedShards,
+            s1.x
+          );
+        }
+      }
+    }
+
+    // Step Stage 04 Mini-Boss in Local 2P Test
+    if (activeRoom.bossView) {
+      const bossTargets = [
+        { id: p1.id, x: s1.x, y: s1.y },
+        ...(p2 !== p1 ? [{ id: p2.id, x: s2.x, y: s2.y }] : []),
+      ];
+      const bossHits = activeRoom.bossView.stepLocal(_deltaMs, bossTargets);
+      for (const bHit of bossHits) {
+        if (this.localHurtCooldownMs > 0) continue;
+        this.localHurtCooldownMs = 1150;
+        const victim = bHit.playerId === p2.id && p2 !== p1 ? p2 : p1;
+        this.pendingLocalHurtBySlot[victim.slot] = true;
+        const vSprite = victim.controller.getSprite();
+        const vBody = vSprite.body as Phaser.Physics.Arcade.Body | null;
+        if (vBody) {
+          vBody.setVelocity(bHit.knockbackDir * 210, -175);
+        }
+        vSprite.setTint(0xfca5a5);
+        this.time.delayedCall(180, () => {
+          if (vSprite.active) vSprite.clearTint();
+        });
+        GameSoundEffects.playHurt(vSprite.x, s1.x);
+        if (!SettingsStore.get().devUnlimitedHealth) {
+          this.localSharedHalfHearts = Math.max(0, this.localSharedHalfHearts - bHit.halfHeartsCost);
+        }
+        if (this.localSharedHalfHearts <= 0) {
+          this.localSharedHalfHearts = 10;
+          this.showBanner("Team Health Depleted — Restored at Checkpoint");
+          const cp = bp.checkpoints.find((c) => c.id === this.localCheckpointId);
+          const fallbackA = cp ? { x: cp.x - 24, y: cp.y } : bp.spawns.default.spawnA;
+          const fallbackB = cp ? { x: cp.x + 24, y: cp.y } : bp.spawns.default.spawnB;
+          p1.controller.resetPosition(fallbackA.x, fallbackA.y);
+          if (p2 !== p1) p2.controller.resetPosition(fallbackB.x, fallbackB.y);
+          activeRoom.bossView.resetLocalForRetry();
+          break;
+        }
+      }
+      const bSnap = activeRoom.bossView.getSnapshot();
+      this.bossHealthBar?.sync(bSnap);
+      if (bSnap.state === "entrance" && this.lastBossBannerState === "dormant") {
+        this.showBanner("THE CORRUPTED KIP — THE VOID STALKER");
+      } else if (bSnap.state === "phase_transition" && this.lastBossBannerState !== "phase_transition") {
+        this.showBanner(
+          bSnap.phase === 3 ? "VOID FRENZY — CORRUPTION OVERLOAD!" : "CORRUPTION AWAKENS — PHASE II!"
+        );
+      }
+      this.lastBossBannerState = bSnap.state;
+      activeRoom.hollowBloomArt?.setArenaCorruptedState(
+        bSnap.state === "defeated" ? "purified" : bSnap.state === "dormant" ? "dormant" : "active",
+        bSnap.phase
+      );
+      if (bSnap.state !== "dormant" && bSnap.state !== "defeated") {
+        for (const actor of [p1, p2]) {
+          const sp = actor.controller.getSprite();
+          if (sp.x >= 4170) {
+            const clampedX = Math.max(4200, Math.min(6055, sp.x));
+            if (clampedX !== sp.x) {
+              actor.controller.resetPosition(clampedX, sp.y);
+            }
+          }
+        }
+      }
+    } else {
+      this.bossHealthBar?.sync(null);
+      this.lastBossBannerState = "dormant";
     }
 
     // Check hazards in Local 2P Test (shared 5-heart team pool + dev invuln toggle)
@@ -1932,16 +2374,36 @@ export class GameScene extends Phaser.Scene {
         continue;
       }
       const touched =
-        Math.hypot(s1.x - shard.x, s1.y - 24 - shard.y) <= 44 ||
-        Math.hypot(s2.x - shard.x, s2.y - 24 - shard.y) <= 44;
+        Math.hypot(s1.x - shard.x, s1.y - 24 - shard.y) <= 48 ||
+        Math.hypot(s2.x - shard.x, s2.y - 24 - shard.y) <= 48;
       if (touched) {
+        const shardVal = shard.value ?? getEchoShardValueByVariant(shard.variant);
         this.localCollectedShards.add(shard.id);
+        this.localShardCurrency += shardVal;
         this.localEchoMeter = Math.min(100, this.localEchoMeter + 10);
-        const roomCollectedCount = roomShards.filter((sh) =>
-          this.localCollectedShards.has(sh.id)
-        ).length;
-        this.showBanner(
-          `Echo Shard Collected! (${roomCollectedCount} / ${roomShards.length})`
+        spawnFloatingShardValue(this, shard.x, shard.y - 26, shardVal);
+      }
+    }
+
+    for (const drop of this.localDroppedShards) {
+      if (this.localCollectedShards.has(drop.id)) {
+        continue;
+      }
+      if (drop.pickupGraceMs > 0) {
+        drop.pickupGraceMs = Math.max(0, drop.pickupGraceMs - _deltaMs);
+        continue;
+      }
+      const touched =
+        (Math.abs(s1.x - drop.x) <= 28 && Math.abs(s1.y - 24 - drop.y) <= 32) ||
+        (Math.abs(s2.x - drop.x) <= 28 && Math.abs(s2.y - 24 - drop.y) <= 32);
+      if (touched) {
+        this.localCollectedShards.add(drop.id);
+        this.localShardCurrency += 1;
+        this.localEchoMeter = Math.min(100, this.localEchoMeter + 10);
+        activeRoom.objectsView.syncDroppedShards(
+          this.localDroppedShards,
+          this.localCollectedShards,
+          s1.x
         );
       }
     }
@@ -2055,7 +2517,7 @@ export class GameScene extends Phaser.Scene {
       listener: null,
       sharedHealth: {
         currentHalfHearts: this.localSharedHalfHearts,
-        maxHalfHearts: 10,
+        maxHalfHearts: this.localPurchasedShopItems.has("heart_container") ? 12 : 10,
         invulnerable: SettingsStore.get().devUnlimitedHealth,
       },
       echoMeter: {
@@ -2101,12 +2563,18 @@ export class GameScene extends Phaser.Scene {
             feedbackSeq: this.localResonanceFeedbackSeq,
           }
         : null,
+      bossArenaLocked: Boolean(
+        activeRoom.bossView &&
+          activeRoom.bossView.getSnapshot().state !== "dormant" &&
+          activeRoom.bossView.getSnapshot().state !== "defeated"
+      ),
       expeditionComplete: demoSummitComplete,
       shopState: {
-        availableShards: Math.max(0, this.localCollectedShards.size - this.localSpentShards),
-        totalShardsCollected: this.localCollectedShards.size,
+        availableShards: Math.max(0, this.localShardCurrency - this.localSpentShards),
+        totalShardsCollected: this.localShardCurrency,
         spentShards: this.localSpentShards,
         purchasedIds: Array.from(this.localPurchasedShopItems),
+        equippedWeaponStyle: this.localEquippedWeaponStyle,
       },
     };
 
@@ -2709,22 +3177,26 @@ export class GameScene extends Phaser.Scene {
             </div>
             <span data-hud="dev-invuln-badge" hidden style="font-size:10px;padding:1px 6px;border-radius:99px;background:rgba(245,158,11,0.2);color:#fbbf24;border:1px solid rgba(251,191,36,0.5);">DEV INVULN</span>
           </div>
-          <div class="echoes-status-pill" style="gap:6px;" title="Echo Shards Discovered">
-            <span style="color:#fbbf24;text-shadow:0 0 6px rgba(251,191,36,0.5);">&#9670;</span>
-            <span class="echoes-status-value" style="font-family:monospace;font-size:12px;color:#fef3c7;" data-hud="shards">Echo Shards: 0 / 3</span>
+          <div class="echoes-status-pill echoes-wallet-pill" data-hud="shards-pill" title="Echo Shards">
+            <img src="assets/items/echo_shard_icon.png" alt="Echo Shard" class="echoes-wallet-icon" />
+            <span class="echoes-wallet-value" data-hud="shards">000</span>
           </div>
           <div class="echoes-status-pill">
             <span class="echoes-status-dot is-connected"></span>
             <span class="echoes-status-value" data-hud="title">${title}</span>
           </div>
-          <div class="echoes-status-pill">
+          ${
+            isMobileDebugHudEnabled()
+              ? `<div class="echoes-status-pill">
             <span>Anim:</span>
             <span class="echoes-status-value" style="font-family:monospace;" data-hud="anim">idle</span>
           </div>
           <div class="echoes-status-pill" title="Stage 4.1 Ash-Kip Head-Pat Diagnostic">
             <span>Co-op:</span>
             <span class="echoes-status-value" style="font-family:monospace;font-size:11px;" data-hud="headpat-diag">idle</span>
-          </div>
+          </div>`
+              : ""
+          }
           ${partnerPill}
         </div>
 
@@ -2777,9 +3249,9 @@ export class GameScene extends Phaser.Scene {
             <span data-hud="dev-invuln-badge" hidden style="font-size:9px;padding:1px 5px;border-radius:99px;background:rgba(245,158,11,0.2);color:#fbbf24;border:1px solid rgba(251,191,36,0.5);">DEV</span>
           </div>
 
-          <div class="echoes-mobile-pill" style="gap:6px;" title="Echo Shards Discovered">
-            <span style="color:#fbbf24;text-shadow:0 0 6px rgba(251,191,36,0.45);">&#9670;</span>
-            <span class="echoes-status-value" style="font-family:monospace;font-size:11px;color:#fef3c7;" data-hud="shards">Echo Shards: 0 / 3</span>
+          <div class="echoes-mobile-pill echoes-wallet-pill" data-hud="shards-pill" title="Echo Shards">
+            <img src="assets/items/echo_shard_icon.png" alt="Echo Shard" class="echoes-wallet-icon" />
+            <span class="echoes-wallet-value" data-hud="shards">000</span>
           </div>
 
           <div class="echoes-mobile-debug-row" data-hud="debug-row" ${debugEnabled ? "" : "hidden"}>
@@ -2957,6 +3429,7 @@ export class GameScene extends Phaser.Scene {
 
     document.body.appendChild(root);
     this.hudRoot = root;
+    this.bossHealthBar = new BossHealthBar(root);
     this.hudHeaderTitleEl = root.querySelector('[data-hud="title"]');
     this.hudAnimStateEl = root.querySelector('[data-hud="anim"]');
     this.hudHeadPatDiagEl = root.querySelector('[data-hud="headpat-diag"]');
@@ -2966,6 +3439,7 @@ export class GameScene extends Phaser.Scene {
     this.hudEchoFillEl = root.querySelector('[data-hud="echo-fill"]');
     this.hudEchoValEl = root.querySelector('[data-hud="echo-val"]');
     this.hudShardsEl = root.querySelector('[data-hud="shards"]');
+    this.hudShardsPillEl = root.querySelector('[data-hud="shards-pill"]');
     this.hudDevBadgeEl = root.querySelector('[data-hud="dev-invuln-badge"]');
     this.hudPromptEl = root.querySelector('[data-hud="prompt"]');
     this.hudBannerEl = root.querySelector('[data-hud="banner"]');
@@ -3215,6 +3689,8 @@ export class GameScene extends Phaser.Scene {
     this.worldMapOverlay = null;
     this.shopOverlay?.destroy();
     this.shopOverlay = null;
+    this.bossHealthBar?.destroy();
+    this.bossHealthBar = null;
     this.unsubscribeAudioSettings?.();
     this.unsubscribeAudioSettings = null;
   }
@@ -3553,53 +4029,66 @@ export class GameScene extends Phaser.Scene {
     }
   }
 
+  private lastHudHeartsKey = "";
+  private lastHudEchoPct = -1;
+  private lastHudInvuln: boolean | null = null;
+
   private updateVitalsHud(): void {
     if (this.hudHeartsEl) {
       const halves = this.localSharedHalfHearts;
-      const pieces: string[] = [];
-      for (let i = 0; i < 5; i += 1) {
-        const rem = halves - i * 2;
-        if (rem >= 2) {
-          pieces.push('<span style="color:#f43f5e;text-shadow:0 0 6px rgba(244,63,94,0.45);">&#9829;</span>');
-        } else if (rem === 1) {
-          pieces.push('<span style="background:linear-gradient(90deg,#f43f5e 50%,rgba(148,163,184,0.35) 50%);-webkit-background-clip:text;-webkit-text-fill-color:transparent;">&#9829;</span>');
-        } else {
-          pieces.push('<span style="color:rgba(148,163,184,0.3);">&#9825;</span>');
+      const maxHalves =
+        this.latestWorldSnapshot?.sharedHealth?.maxHalfHearts ??
+        (this.localPurchasedShopItems.has("heart_container") ? 12 : 10);
+      const heartsKey = `${halves}/${maxHalves}`;
+      if (heartsKey !== this.lastHudHeartsKey) {
+        this.lastHudHeartsKey = heartsKey;
+        const heartCount = Math.ceil(maxHalves / 2);
+        const pieces: string[] = [];
+        for (let i = 0; i < heartCount; i += 1) {
+          const rem = halves - i * 2;
+          if (rem >= 2) {
+            pieces.push('<span style="color:#f43f5e;text-shadow:0 0 6px rgba(244,63,94,0.45);">&#9829;</span>');
+          } else if (rem === 1) {
+            pieces.push('<span style="background:linear-gradient(90deg,#f43f5e 50%,rgba(148,163,184,0.35) 50%);-webkit-background-clip:text;-webkit-text-fill-color:transparent;">&#9829;</span>');
+          } else {
+            pieces.push('<span style="color:rgba(148,163,184,0.3);">&#9825;</span>');
+          }
         }
+        this.hudHeartsEl.innerHTML = pieces.join("");
       }
-      this.hudHeartsEl.innerHTML = pieces.join("");
     }
-    if (this.hudEchoFillEl) {
-      this.hudEchoFillEl.style.width = `${Math.max(0, Math.min(100, this.localEchoMeter))}%`;
-    }
-    if (this.hudEchoValEl) {
-      this.hudEchoValEl.textContent = `${Math.round(this.localEchoMeter)}%`;
+    const echoPct = Math.round(Math.max(0, Math.min(100, this.localEchoMeter)));
+    if (echoPct !== this.lastHudEchoPct) {
+      this.lastHudEchoPct = echoPct;
+      if (this.hudEchoFillEl) {
+        this.hudEchoFillEl.style.width = `${echoPct}%`;
+      }
+      if (this.hudEchoValEl) {
+        this.hudEchoValEl.textContent = `${echoPct}%`;
+      }
     }
     if (this.hudShardsEl) {
-      const bpShards = this.roomManager?.getActiveRoom()?.blueprint.echoShards ?? [];
-      const collectedList =
-        this.latestWorldSnapshot?.worldState?.collectedShards ??
-        Array.from(this.localCollectedShards);
-      const spent = this.latestWorldSnapshot?.shopState?.spentShards ?? this.localSpentShards;
-      const available =
+      const wallet =
         this.latestWorldSnapshot?.shopState?.availableShards ??
-        Math.max(0, collectedList.length - spent);
-      if (bpShards.length > 0) {
-        const roomCollected = bpShards.filter((sh) =>
-          collectedList.includes(sh.id)
-        ).length;
-        this.hudShardsEl.textContent = `Echo Shards: ${roomCollected} / ${bpShards.length}`;
-      } else if (spent > 0) {
-        this.hudShardsEl.textContent = `Echo Shards: ${available} avail (${collectedList.length} found)`;
-      } else {
-        this.hudShardsEl.textContent = `Echo Shards: ${collectedList.length}`;
+        Math.max(0, this.localShardCurrency - this.localSpentShards);
+      if (wallet !== this.lastDisplayedWallet) {
+        this.hudShardsEl.textContent = String(wallet).padStart(3, "0");
+        if (this.lastDisplayedWallet >= 0 && wallet > this.lastDisplayedWallet && this.hudShardsPillEl) {
+          this.hudShardsPillEl.classList.remove("is-popping");
+          void this.hudShardsPillEl.offsetWidth;
+          this.hudShardsPillEl.classList.add("is-popping");
+        }
+        this.lastDisplayedWallet = wallet;
       }
     }
     if (this.hudDevBadgeEl) {
       const invuln =
         this.latestWorldSnapshot?.sharedHealth?.invulnerable ??
         SettingsStore.get().devUnlimitedHealth;
-      this.hudDevBadgeEl.hidden = !invuln;
+      if (invuln !== this.lastHudInvuln) {
+        this.lastHudInvuln = invuln;
+        this.hudDevBadgeEl.hidden = !invuln;
+      }
     }
   }
 
@@ -3617,30 +4106,43 @@ export class GameScene extends Phaser.Scene {
       this.shopOverlay?.setStatusMessage(`${item.name} is already attuned to your team.`);
       return;
     }
-    const available = Math.max(0, this.localCollectedShards.size - this.localSpentShards);
+    const available = Math.max(0, this.localShardCurrency - this.localSpentShards);
     if (available < item.priceShards) {
       const shortage = item.priceShards - available;
+      this.roomManager.getActiveRoom()?.triggerInteractionEffect("purchase_fail");
       this.shopOverlay?.setStatusMessage(
-        `Need ${shortage} more Echo ${shortage === 1 ? "Shard" : "Shards"} to acquire ${item.name}.`
+        `Finneas: "Hmm, short ${shortage} Echo ${shortage === 1 ? "Shard" : "Shards"} for ${item.name}!"`
       );
       return;
     }
 
     this.localSpentShards += item.priceShards;
     this.localPurchasedShopItems.add(item.id);
+    if (item.id === "echo_sword" || item.id === "echo_dagger") {
+      this.localEquippedWeaponStyle = item.id;
+    } else if (item.id === "heart_container") {
+      this.localSharedHalfHearts = Math.min(12, this.localSharedHalfHearts + 2);
+    }
+    this.roomManager.getActiveRoom()?.triggerInteractionEffect("purchase_success");
     GameSoundEffects.playShopPurchase();
     this.showBanner(`Acquired ${item.name}!`);
     this.shopOverlay?.setStatusMessage(
-      `Acquired ${item.name}! Effect attuned to Ash-Kip & Frost-Kip.`
+      `Finneas: "Splendid! ${item.name} is yours—shared by both Ash-Kip & Frost-Kip."`
     );
     if (this.latestWorldSnapshot) {
       this.latestWorldSnapshot = {
         ...this.latestWorldSnapshot,
+        sharedHealth: {
+          currentHalfHearts: this.localSharedHalfHearts,
+          maxHalfHearts: this.localPurchasedShopItems.has("heart_container") ? 12 : 10,
+          invulnerable: SettingsStore.get().devUnlimitedHealth,
+        },
         shopState: {
-          availableShards: Math.max(0, this.localCollectedShards.size - this.localSpentShards),
-          totalShardsCollected: this.localCollectedShards.size,
+          availableShards: Math.max(0, this.localShardCurrency - this.localSpentShards),
+          totalShardsCollected: this.localShardCurrency,
           spentShards: this.localSpentShards,
           purchasedIds: Array.from(this.localPurchasedShopItems),
+          equippedWeaponStyle: this.localEquippedWeaponStyle,
         },
       };
       this.shopOverlay?.render(this.latestWorldSnapshot);

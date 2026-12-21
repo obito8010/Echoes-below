@@ -1,5 +1,7 @@
 import Phaser from "phaser";
 import { SHELTER_ASSET_KEYS } from "./ShelterAssetManifest";
+import { FinneasNpcView, type FinneasReactionKind } from "../shop/FinneasNpcView";
+import type { ShopBreakablePropSpec } from "./LevelTypes";
 
 type ShopBlockInput = {
   left: number;
@@ -40,10 +42,11 @@ export class ShopArtLayer {
   private readonly objects: Phaser.GameObjects.GameObject[] = [];
   private readonly glowPulses: GlowPulseRig[] = [];
   private readonly spores: SporeMote[] = [];
-  private npcContainer: Phaser.GameObjects.Container | null = null;
-  private npcHead: Phaser.GameObjects.Container | null = null;
-  private npcLanternGlow: Phaser.GameObjects.Image | null = null;
-  private npcBaseY = 580;
+  private readonly breakableVisuals = new Map<
+    string,
+    { container: Phaser.GameObjects.Container; kind: ShopBreakablePropSpec["kind"]; x: number; y: number; broken: boolean }
+  >();
+  private finneasNpc: FinneasNpcView | null = null;
   private portalGlow: Phaser.GameObjects.Image | null = null;
   private elapsedMs = 0;
 
@@ -53,7 +56,8 @@ export class ShopArtLayer {
     worldWidth: number,
     worldHeight: number,
     blocks: ShopBlockInput[],
-    npcPos: { x: number; y: number }
+    npcPos: { x: number; y: number },
+    breakableProps: ShopBreakablePropSpec[] = []
   ): void {
     this.destroy();
     this.ensureSoftGlowTextures();
@@ -86,10 +90,12 @@ export class ShopArtLayer {
     // 4. Soft teal exit shimmer tucked cleanly inside the painted stone archway (x = 135)
     this.createExitPortalCue(140, 515);
 
-    // 5. Tactile painted curios, mossy trim, and subtle corner foliage
+    // 5. Subtle mossy foliage, grounded breakable props & right-hand counter foreground occlusion
     this.createCuriosAndFoliage(worldWidth);
+    this.createBreakableProps(breakableProps);
+    this.createCounterForeground();
 
-    // 6. Bramble the Collector NPC at merchant spot
+    // 6. Finneas the Rootmonger NPC (standing behind counter or seated on stump)
     this.createShopkeeperNpc(npcPos.x, npcPos.y);
 
     // 7. Gentle floating warm motes & perimeter vignette
@@ -97,42 +103,19 @@ export class ShopArtLayer {
     this.createFrameVignette(worldWidth, worldHeight);
   }
 
-  playReaction(): void {
-    if (!this.npcContainer) return;
-    this.scene.tweens.killTweensOf(this.npcContainer);
-    this.scene.tweens.add({
-      targets: this.npcContainer,
-      y: this.npcBaseY - 8,
-      duration: 140,
-      yoyo: true,
-      ease: "Sine.Out",
-    });
-
-    if (this.npcHead) {
-      this.scene.tweens.killTweensOf(this.npcHead);
-      this.scene.tweens.add({
-        targets: this.npcHead,
-        angle: -6,
-        duration: 180,
-        yoyo: true,
-        ease: "Sine.InOut",
-      });
-    }
-
-    if (this.npcLanternGlow) {
-      this.scene.tweens.killTweensOf(this.npcLanternGlow);
-      this.scene.tweens.add({
-        targets: this.npcLanternGlow,
-        alpha: 0.65,
-        scale: 0.62,
-        duration: 180,
-        yoyo: true,
-        ease: "Quad.Out",
-      });
-    }
+  playReaction(kind: FinneasReactionKind = "shop_open"): void {
+    this.finneasNpc?.triggerReaction(kind);
   }
 
-  update(deltaMs: number): void {
+  setMerchantMode(mode: "standing" | "seated", immediate = true): void {
+    this.finneasNpc?.setMode(mode, immediate);
+  }
+
+  triggerSeatedActivity(): void {
+    this.finneasNpc?.triggerSeatedActivity("seat_read_book");
+  }
+
+  update(deltaMs: number, nearestPlayerDist = 999, isShopOpen = false): void {
     this.elapsedMs += deltaMs;
     const t = this.elapsedMs * 0.001;
 
@@ -149,12 +132,7 @@ export class ShopArtLayer {
       this.portalGlow.setScale(0.76 + Math.sin(t * 1.7) * 0.04);
     }
 
-    if (this.npcContainer && !this.scene.tweens.isTweening(this.npcContainer)) {
-      this.npcContainer.y = this.npcBaseY + Math.sin(t * 2.0) * 1.6;
-    }
-    if (this.npcHead && !this.scene.tweens.isTweening(this.npcHead)) {
-      this.npcHead.rotation = Math.sin(t * 1.25) * 0.028;
-    }
+    this.finneasNpc?.update(deltaMs, nearestPlayerDist, isShopOpen);
 
     for (const mote of this.spores) {
       mote.baseY -= mote.riseSpeed * (deltaMs * 0.001);
@@ -172,6 +150,9 @@ export class ShopArtLayer {
   }
 
   destroy(): void {
+    this.finneasNpc?.destroy();
+    this.finneasNpc = null;
+    this.breakableVisuals.clear();
     for (const obj of this.objects) {
       this.scene.tweens.killTweensOf(obj);
       if (obj.scene) {
@@ -181,9 +162,6 @@ export class ShopArtLayer {
     this.objects.length = 0;
     this.glowPulses.length = 0;
     this.spores.length = 0;
-    this.npcContainer = null;
-    this.npcHead = null;
-    this.npcLanternGlow = null;
     this.portalGlow = null;
   }
 
@@ -453,99 +431,122 @@ export class ShopArtLayer {
     );
   }
 
-  private createShopkeeperNpc(npcX: number, npcY: number): void {
-    this.npcBaseY = npcY;
-    const container = this.track(
-      this.scene.add.container(npcX, npcY).setDepth(-1)
-    );
-    this.npcContainer = container;
-
-    if (this.scene.textures.exists(SHOP_RADIAL_GLOW_KEY)) {
-      this.npcLanternGlow = this.track(
-        this.scene.add
-          .image(-30, -24, SHOP_RADIAL_GLOW_KEY)
-          .setScale(0.48)
-          .setAlpha(0.32)
-          .setTint(0xffc966)
-          .setBlendMode(Phaser.BlendModes.ADD)
-      );
-      container.add(this.npcLanternGlow);
+  syncBreakableProps(brokenFlags: ReadonlySet<string>): void {
+    for (const [id, entry] of this.breakableVisuals.entries()) {
+      const isBroken = brokenFlags.has(`broken_prop:${id}`);
+      if (isBroken && !entry.broken) {
+        entry.broken = true;
+        entry.container.setVisible(false);
+        this.spawnBreakParticles(entry.x, entry.y - 16, entry.kind);
+      }
     }
+  }
 
-    const bodyGfx = this.scene.add.graphics();
-    // Soft ground shadow beneath Bramble
-    bodyGfx.fillStyle(0x070607, 0.52);
-    bodyGfx.fillEllipse(0, 0, 56, 12);
+  private spawnBreakParticles(
+    x: number,
+    y: number,
+    kind: ShopBreakablePropSpec["kind"]
+  ): void {
+    const color =
+      kind === "bottle"
+        ? 0x67e8f9
+        : kind === "jar"
+          ? 0xd97706
+          : kind === "relic_urn"
+            ? 0x38bdf8
+            : 0xa16207;
+    for (let i = 0; i < 8; i += 1) {
+      const p = this.scene.add
+        .rectangle(x + Phaser.Math.Between(-8, 8), y + Phaser.Math.Between(-10, 4), 4, 4, color, 0.92)
+        .setDepth(8);
+      this.scene.tweens.add({
+        targets: p,
+        x: p.x + Phaser.Math.Between(-36, 36),
+        y: p.y + Phaser.Math.Between(-28, 18),
+        angle: Phaser.Math.Between(-120, 120),
+        alpha: 0,
+        duration: 380,
+        onComplete: () => p.destroy(),
+      });
+    }
+  }
 
-    // Moss-draped collector carapace / travel pack behind cloak
-    bodyGfx.fillStyle(0x3a4a33, 1);
-    bodyGfx.fillEllipse(12, -26, 36, 40);
-    bodyGfx.lineStyle(2, 0x222c1e, 1);
-    bodyGfx.strokeEllipse(12, -26, 36, 40);
-    bodyGfx.fillStyle(0x6e854d, 0.75);
-    bodyGfx.fillEllipse(15, -34, 22, 16);
+  private createBreakableProps(props: ShopBreakablePropSpec[]): void {
+    for (const p of props) {
+      const c = this.track(this.scene.add.container(p.x, p.y).setDepth(-0.5));
+      const texKey =
+        p.kind === "bottle"
+          ? p.id.endsWith("_2")
+            ? "shop_prop_bottle_amber"
+            : "shop_prop_bottle_emerald"
+          : p.kind === "jar"
+            ? "shop_prop_jar_ceramic"
+            : p.kind === "relic_urn"
+              ? "shop_prop_relic_urn"
+              : "shop_prop_crate_wooden";
 
-    // Layered weathered bark-amber merchant cloak
-    bodyGfx.fillStyle(0x553924, 1);
-    bodyGfx.beginPath();
-    bodyGfx.moveTo(-22, -4);
-    bodyGfx.lineTo(-16, -42);
-    bodyGfx.lineTo(14, -42);
-    bodyGfx.lineTo(20, -4);
-    bodyGfx.closePath();
-    bodyGfx.fillPath();
-    bodyGfx.lineStyle(2, 0x281a10, 1);
-    bodyGfx.strokePath();
+      const dispW =
+        p.kind === "bottle"
+          ? 34
+          : p.kind === "jar"
+            ? 44
+            : p.kind === "relic_urn"
+              ? 48
+              : 54;
+      const dispH =
+        p.kind === "bottle"
+          ? 44
+          : p.kind === "jar"
+            ? 48
+            : p.kind === "relic_urn"
+              ? 54
+              : 52;
 
-    // Warm wool scarf & satchel strap
-    bodyGfx.fillStyle(0xa86432, 1);
-    bodyGfx.fillRoundedRect(-16, -44, 30, 10, 5);
-    bodyGfx.lineStyle(3, 0x7c552f, 1);
-    bodyGfx.beginPath();
-    bodyGfx.moveTo(-10, -35);
-    bodyGfx.lineTo(12, -16);
-    bodyGfx.strokePath();
+      if (this.scene.textures.exists(texKey)) {
+        const img = this.scene.add
+          .image(0, 2, texKey)
+          .setOrigin(0.5, 1)
+          .setDisplaySize(dispW, dispH);
+        c.add(img);
+      }
 
-    // Brass hand-lantern held toward customer
-    bodyGfx.lineStyle(2, 0x8e6b3f, 1);
-    bodyGfx.beginPath();
-    bodyGfx.moveTo(-16, -32);
-    bodyGfx.lineTo(-30, -38);
-    bodyGfx.lineTo(-30, -28);
-    bodyGfx.strokePath();
-    bodyGfx.fillStyle(0xffc966, 1);
-    bodyGfx.fillRoundedRect(-35, -28, 10, 13, 3);
-    bodyGfx.lineStyle(1.5, 0x3b2814, 1);
-    bodyGfx.strokeRoundedRect(-35, -28, 10, 13, 3);
+      this.breakableVisuals.set(p.id, {
+        container: c,
+        kind: p.kind,
+        x: p.x,
+        y: p.y,
+        broken: false,
+      });
+    }
+  }
 
-    container.add(bodyGfx);
+  getFinneasDebug(): { mode: string; frame: string; seq: string | null } | null {
+    return this.finneasNpc?.getDebugInfo() ?? null;
+  }
 
-    const head = this.scene.add.container(-2, -52);
-    this.npcHead = head;
+  private createCounterForeground(): void {
+    if (!this.scene.textures.exists("shop_counter_fg")) return;
+    // Frames left & right counter edges while leaving a clean central opening so Finneas's full body & feet are visible on the floor
+    this.track(
+      this.scene.add
+        .image(1082.5, 554, "shop_counter_fg")
+        .setDisplaySize(265, 68)
+        .setDepth(-0.6)
+    );
+  }
 
-    const headGfx = this.scene.add.graphics();
-    headGfx.fillStyle(0x455a3b, 1);
-    headGfx.fillCircle(0, 0, 16);
-    headGfx.fillTriangle(-14, -4, 0, -25, 16, -4);
-    headGfx.lineStyle(2, 0x222c1e, 1);
-    headGfx.strokeCircle(0, 0, 16);
-
-    headGfx.fillStyle(0x191518, 1);
-    headGfx.fillEllipse(-2, 1, 20, 16);
-    headGfx.fillStyle(0xffd275, 1);
-    headGfx.fillCircle(-6, 0, 2.5);
-    headGfx.fillCircle(2, 0, 2.5);
-
-    headGfx.lineStyle(2, 0x6a4b2c, 1);
-    headGfx.beginPath();
-    headGfx.moveTo(-6, -15);
-    headGfx.lineTo(-12, -25);
-    headGfx.moveTo(6, -15);
-    headGfx.lineTo(13, -24);
-    headGfx.strokePath();
-
-    head.add(headGfx);
-    container.add(head);
+  private createShopkeeperNpc(_npcX: number, _npcY: number): void {
+    let initialMode: "standing" | "seated" | undefined;
+    if (typeof window !== "undefined") {
+      const m = new URLSearchParams(window.location.search).get("testFinneasMode");
+      if (m === "standing" || m === "seated") initialMode = m;
+    }
+    this.finneasNpc = new FinneasNpcView(this.scene, 1090, 580, 1005, 582, initialMode);
+    this.objects.push(this.finneasNpc.getDisplayObject());
+    const stumpObj = this.finneasNpc.getStumpDisplayObject();
+    if (stumpObj) {
+      this.objects.push(stumpObj);
+    }
   }
 
   private createAtmosphericMotes(worldWidth: number, worldHeight: number): void {

@@ -1,9 +1,82 @@
 import Phaser from "phaser";
 import { GameSoundEffects } from "../audio/GameSoundEffects";
-import type { RoomBlueprint, TransitionDirection } from "../levels/LevelTypes";
+import type { EchoShardVariant, LevelEchoShardSpec, RoomBlueprint, TransitionDirection } from "../levels/LevelTypes";
+import { getEchoShardValueByVariant } from "../levels/LevelTypes";
 import { AWAKENING_ASSET_KEYS } from "../levels/AwakeningAssetManifest";
 import { SHELTER_ASSET_KEYS } from "../levels/ShelterAssetManifest";
 import type { WorldSnapshot } from "../network/GameplaySync";
+
+export const ECHO_SHARD_ATLAS_KEY = "echo_shards_atlas";
+
+export function spawnFloatingShardValue(
+  scene: Phaser.Scene,
+  x: number,
+  y: number,
+  value: number
+): void {
+  const label = scene.add
+    .text(x, y, `+${value}`, {
+      fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace",
+      fontSize: value >= 10 ? "18px" : value >= 5 ? "16px" : "15px",
+      fontStyle: "bold",
+      color: "#ccfbf1",
+      stroke: "#042f2e",
+      strokeThickness: 4,
+    })
+    .setOrigin(0.5, 0.5)
+    .setDepth(14);
+  scene.tweens.add({
+    targets: label,
+    y: y - 34,
+    alpha: 0,
+    duration: 680,
+    ease: "Cubic.easeOut",
+    onComplete: () => label.destroy(),
+  });
+}
+
+const SINGLE_COIN_VARIANTS: readonly EchoShardVariant[] = ["coin_single", "coin_tilted"];
+const GROUP_3_VARIANTS: readonly EchoShardVariant[] = ["coin_pair", "coin_trio", "rock_pair", "roots_cluster"];
+const BUNDLE_5_VARIANTS: readonly EchoShardVariant[] = ["coin_stack", "urn_spill"];
+const LARGE_10_VARIANTS: readonly EchoShardVariant[] = ["coin_pile_large", "cave_stash", "mound_pile"];
+
+const GROUNDED_VARIANT_SET = new Set<EchoShardVariant>([
+  "rock_single",
+  "rock_pair",
+  "roots_cluster",
+  "cave_stash",
+  "urn_spill",
+  "mound_pile",
+  "coin_stack",
+  "coin_pile_large",
+]);
+
+function hashShardSeed(input: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < input.length; i += 1) {
+    h ^= input.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
+}
+
+function pickWorldShardVariant(roomId: string, shard: LevelEchoShardSpec): EchoShardVariant {
+  if (shard.variant) {
+    return shard.variant;
+  }
+  const h = hashShardSeed(`${roomId}:${shard.id}:${shard.seed ?? 0}`);
+  const val = shard.value ?? 1;
+  if (val >= 10) return LARGE_10_VARIANTS[h % LARGE_10_VARIANTS.length];
+  if (val >= 5) return BUNDLE_5_VARIANTS[h % BUNDLE_5_VARIANTS.length];
+  if (val >= 3) return GROUP_3_VARIANTS[h % GROUP_3_VARIANTS.length];
+  if (shard.grounded) return "rock_single";
+  return SINGLE_COIN_VARIANTS[h % SINGLE_COIN_VARIANTS.length];
+}
+
+function pickDroppedCoinVariant(dropId: string): EchoShardVariant {
+  const h = hashShardSeed(dropId);
+  return h % 2 === 0 ? "coin_single" : "coin_tilted";
+}
 
 type TransitionVisual = {
   id: string;
@@ -32,8 +105,9 @@ type ShardVisual = {
   id: string;
   x: number;
   y: number;
+  value: number;
   container: Phaser.GameObjects.Container;
-  bobTween: Phaser.Tweens.Tween;
+  bobTween?: Phaser.Tweens.Tween;
   collected: boolean;
 };
 
@@ -104,10 +178,21 @@ export class CoopObjectsView {
 
   private readonly levers: LeverVisual[] = [];
   private readonly shortcutWalls: ShortcutWallVisual[] = [];
+  private bossExitLockVisual: { rect: Phaser.GameObjects.Rectangle; runes: Phaser.GameObjects.Graphics; locked: boolean } | null = null;
   private readonly transitions: TransitionVisual[] = [];
   private readonly checkpoints: CheckpointVisual[] = [];
   private readonly secrets: SecretVisual[] = [];
   private readonly shards: ShardVisual[] = [];
+  private readonly droppedShardViews = new Map<
+    string,
+    {
+      x: number;
+      y: number;
+      container: Phaser.GameObjects.Container;
+      shadow: Phaser.GameObjects.Ellipse;
+      bobTween: Phaser.Tweens.Tween;
+    }
+  >();
   private readonly trainingRigs = new Map<
     string,
     {
@@ -927,46 +1012,113 @@ export class CoopObjectsView {
 
     // Echo Shard Collectibles (reusable across any room)
     for (const shard of blueprint.echoShards ?? []) {
+      const variant = pickWorldShardVariant(blueprint.roomId, shard);
+      const isGrounded = Boolean(shard.grounded) || GROUNDED_VARIANT_SET.has(variant);
       const container = this.track(scene.add.container(shard.x, shard.y).setDepth(6.6));
+      const hasShardAtlas =
+        scene.textures.exists(ECHO_SHARD_ATLAS_KEY) &&
+        scene.textures.get(ECHO_SHARD_ATLAS_KEY).has(variant);
+
+      const isLargePile =
+        variant === "cave_stash" || variant === "coin_pile_large" || variant === "mound_pile";
+      const isCluster =
+        variant === "rock_pair" ||
+        variant === "roots_cluster" ||
+        variant === "urn_spill" ||
+        variant === "coin_stack";
+      const haloScale = isLargePile ? 1.45 : isCluster ? 1.2 : 1.0;
+
+      const haloY = isGrounded ? -24 : 0;
       const outerHalo = scene.add
-        .circle(0, 0, 26, 0xfbbf24, 0.22)
+        .circle(0, haloY, (isGrounded ? 30 : 25) * haloScale, 0x2dd4bf, isLargePile ? 0.28 : 0.22)
         .setBlendMode(Phaser.BlendModes.ADD);
       const innerHalo = scene.add
-        .circle(0, 0, 14, 0xfef3c7, 0.32)
+        .circle(0, haloY, (isGrounded ? 16 : 14) * haloScale, 0x99f6e4, isLargePile ? 0.36 : 0.3)
         .setBlendMode(Phaser.BlendModes.ADD);
 
-      let core: Phaser.GameObjects.GameObject;
-      if (
-        scene.textures.exists(SHELTER_ASSET_KEYS.DECORATIONS) &&
-        scene.textures.get(SHELTER_ASSET_KEYS.DECORATIONS).has("dec_amber_crystal")
-      ) {
-        core = scene.add
-          .image(0, 0, SHELTER_ASSET_KEYS.DECORATIONS, "dec_amber_crystal")
-          .setDisplaySize(34, 36)
-          .setTint(0xffe9a3);
+      const children: Phaser.GameObjects.GameObject[] = [];
+      if (isGrounded) {
+        const shadow = scene.add.ellipse(0, -1, 46 * haloScale, 11, 0x040b0e, 0.52);
+        children.push(shadow);
+      }
+      children.push(outerHalo, innerHalo);
+
+      let coinImg: Phaser.GameObjects.Image | null = null;
+      if (hasShardAtlas) {
+        const targetW = isLargePile ? 66 : isCluster ? 56 : isGrounded ? 48 : 42;
+        const img = scene.add.image(0, isGrounded ? 2 : 0, ECHO_SHARD_ATLAS_KEY, variant);
+        const aspect = img.width > 0 ? img.height / img.width : 1;
+        img.setDisplaySize(targetW, Math.round(targetW * aspect));
+        if (isGrounded) {
+          img.setOrigin(0.5, 1);
+        } else {
+          img.setOrigin(0.5, 0.5);
+        }
+        coinImg = img;
+        children.push(img);
       } else {
-        core = scene.add
-          .polygon(0, 0, [0, -14, 10, -2, 6, 12, -6, 12, -10, -2], 0xf59e0b, 0.96)
-          .setStrokeStyle(1.8, 0xfef3c7, 0.95);
+        const fallback = scene.add
+          .polygon(0, haloY, [0, -14, 10, -2, 6, 12, -6, 12, -10, -2], 0x2dd4bf, 0.96)
+          .setStrokeStyle(1.8, 0xccfbf1, 0.95);
+        children.push(fallback);
       }
 
-      const glint = scene.add
-        .circle(-3, -6, 2.6, 0xffffff, 0.9)
-        .setBlendMode(Phaser.BlendModes.ADD);
+      // Tiny floating cyan sparkles around Echo Shard
+      for (let s = 0; s < (isLargePile ? 3 : 2); s += 1) {
+        const sx = (s - 0.5) * 20 * haloScale;
+        const sy = haloY - 12 - s * 8;
+        const mote = scene.add
+          .circle(sx, sy, 2.0, 0xa5f3fc, 0.8)
+          .setBlendMode(Phaser.BlendModes.ADD);
+        children.push(mote);
+        scene.tweens.add({
+          targets: mote,
+          y: sy - 8,
+          alpha: 0.15,
+          duration: 1100 + s * 280,
+          yoyo: true,
+          repeat: -1,
+          ease: "Sine.easeInOut",
+        });
+      }
 
-      container.add([outerHalo, innerHalo, core, glint]);
-      const bobTween = scene.tweens.add({
-        targets: container,
-        y: shard.y - 6,
-        duration: 1450,
+      container.add(children);
+      let bobTween: Phaser.Tweens.Tween | undefined;
+      if (!isGrounded) {
+        bobTween = scene.tweens.add({
+          targets: container,
+          y: shard.y - 6,
+          duration: 1450,
+          yoyo: true,
+          repeat: -1,
+          ease: "Sine.easeInOut",
+        });
+        if (coinImg) {
+          scene.tweens.add({
+            targets: coinImg,
+            angle: { from: -4, to: 4 },
+            duration: 1650,
+            yoyo: true,
+            repeat: -1,
+            ease: "Sine.easeInOut",
+          });
+        }
+      }
+      scene.tweens.add({
+        targets: outerHalo,
+        alpha: isLargePile ? 0.42 : 0.34,
+        scale: 1.15,
+        duration: 1500,
         yoyo: true,
         repeat: -1,
         ease: "Sine.easeInOut",
       });
+      const value = shard.value ?? getEchoShardValueByVariant(variant);
       this.shards.push({
         id: shard.id,
         x: shard.x,
-        y: shard.y,
+        y: isGrounded ? shard.y - 24 : shard.y,
+        value,
         container,
         bobTween,
         collected: false,
@@ -1258,7 +1410,10 @@ export class CoopObjectsView {
 
     // Unlockable shortcut walls & gates synced with persistent world state
     for (const sw of this.shortcutWalls) {
-      const shouldBeOpen = hasWorldFlag(snapshot, sw.flagId);
+      const shouldBeOpen =
+        sw.id === "r4_east_gate" && snapshot.bossArenaLocked
+          ? false
+          : hasWorldFlag(snapshot, sw.flagId);
       if (shouldBeOpen && !sw.isOpen) {
         sw.isOpen = true;
         if (sw.kind === "echo_bridge") {
@@ -1302,6 +1457,50 @@ export class CoopObjectsView {
         sw.body.enable = false;
         sw.wallRect.setFillStyle(0xc084fc, 0.16);
         sw.wallRect.setStrokeStyle(1.5, 0xf0abfc, 0.52);
+      } else if (!shouldBeOpen && sw.isOpen && sw.kind === "gate") {
+        sw.isOpen = false;
+        sw.body.enable = true;
+        GameSoundEffects.playDoorOpen(sw.x, refX);
+        const swTargets: Phaser.GameObjects.GameObject[] = [sw.wallRect, sw.detailGfx];
+        if (sw.artStoneOverlay) swTargets.push(sw.artStoneOverlay);
+        if (sw.artOverlay) swTargets.push(sw.artOverlay);
+        sw.wallRect.setStrokeStyle(2.5, 0xf87171, 0.95);
+        this.scene.tweens.add({
+          targets: swTargets,
+          y: "+=150",
+          alpha: 1,
+          duration: 420,
+          ease: "Cubic.easeIn",
+        });
+      }
+    }
+
+    // Stage 04 Boss Arena Exit Seal (x=6040, y=780)
+    if (this.blueprint.roomId === "room_04") {
+      if (!this.bossExitLockVisual) {
+        const rect = this.track(
+          this.scene.add
+            .rectangle(6040, 780 + 70 - 150, 42, 140, 0x161b24, 0.92)
+            .setStrokeStyle(2.5, 0xf87171, 0.9)
+            .setAlpha(0)
+            .setDepth(8.6)
+        );
+        const runes = this.track(this.scene.add.graphics().setDepth(8.65).setAlpha(0));
+        runes.lineStyle(2, 0xef4444, 0.85);
+        runes.strokeRect(6040 - 14, 780 + 18 - 150, 28, 104);
+        runes.lineBetween(6040, 780 + 28 - 150, 6040, 780 + 112 - 150);
+        this.bossExitLockVisual = { rect, runes, locked: false };
+      }
+      const wantLocked = Boolean(snapshot.bossArenaLocked);
+      if (wantLocked !== this.bossExitLockVisual.locked) {
+        this.bossExitLockVisual.locked = wantLocked;
+        this.scene.tweens.add({
+          targets: [this.bossExitLockVisual.rect, this.bossExitLockVisual.runes],
+          y: wantLocked ? "+=150" : "-=150",
+          alpha: wantLocked ? 1 : 0,
+          duration: 420,
+          ease: wantLocked ? "Cubic.easeIn" : "Cubic.easeOut",
+        });
       }
     }
 
@@ -1444,17 +1643,18 @@ export class CoopObjectsView {
     for (const sh of this.shards) {
       if (!sh.collected && collectedShardIds.includes(sh.id)) {
         sh.collected = true;
-        sh.bobTween.stop();
+        sh.bobTween?.stop();
         if (!this.hasAppliedInitialSnapshot) {
           sh.container.setVisible(false);
           sh.container.setAlpha(0);
           continue;
         }
         GameSoundEffects.playEchoShardCollected(sh.x, refX);
+        spawnFloatingShardValue(this.scene, sh.x, sh.y - 12, sh.value);
 
         const burst = this.scene.add
-          .circle(sh.x, sh.y, 10, 0xfde68a, 0.45)
-          .setStrokeStyle(2.2, 0xfbbf24, 0.95)
+          .circle(sh.x, sh.y, 10, 0x5eead4, 0.45)
+          .setStrokeStyle(2.2, 0x2dd4bf, 0.95)
           .setDepth(10);
         this.scene.tweens.add({
           targets: burst,
@@ -1492,6 +1692,7 @@ export class CoopObjectsView {
         });
       }
     }
+    this.syncDroppedShards(snapshot.droppedShards ?? [], new Set(collectedShardIds), refX);
     this.hasAppliedInitialSnapshot = true;
 
     const atGateCount = snapshot.players.filter(
@@ -1547,6 +1748,164 @@ export class CoopObjectsView {
           unlocked ? 0.88 : 0.45
         );
       }
+    }
+  }
+
+  syncDroppedShards(
+    drops: ReadonlyArray<{ id: string; x: number; y: number; spawnX: number; spawnY: number }>,
+    collectedIds: Set<string>,
+    listenerX?: number
+  ): void {
+    const activeIds = new Set(drops.map((d) => d.id));
+    for (const [id, view] of this.droppedShardViews.entries()) {
+      if (collectedIds.has(id) || !activeIds.has(id)) {
+        view.bobTween.stop();
+        view.container.destroy();
+        view.shadow.destroy();
+        this.droppedShardViews.delete(id);
+        if (collectedIds.has(id)) {
+          GameSoundEffects.playEchoShardCollected(view.x, listenerX ?? view.x);
+          spawnFloatingShardValue(this.scene, view.x, view.y - 12, 1);
+          const burst = this.scene.add
+            .circle(view.x, view.y, 10, 0x5eead4, 0.48)
+            .setStrokeStyle(2.2, 0x2dd4bf, 0.95)
+            .setDepth(10);
+          this.scene.tweens.add({
+            targets: burst,
+            scale: 2.9,
+            alpha: 0,
+            duration: 380,
+            ease: "Quad.easeOut",
+            onComplete: () => burst.destroy(),
+          });
+        }
+      }
+    }
+
+    for (const d of drops) {
+      if (collectedIds.has(d.id) || this.droppedShardViews.has(d.id)) {
+        continue;
+      }
+      const coinVariant = pickDroppedCoinVariant(d.id);
+      const container = this.track(this.scene.add.container(d.spawnX, d.spawnY).setDepth(6.8));
+      const shadow = this.track(
+        this.scene.add.ellipse(d.x, d.y + 15, 24, 7, 0x040b0e, 0).setDepth(6.7)
+      );
+      const outerHalo = this.scene.add
+        .circle(0, 0, 22, 0x2dd4bf, 0.22)
+        .setBlendMode(Phaser.BlendModes.ADD);
+      const innerHalo = this.scene.add
+        .circle(0, 0, 12, 0x99f6e4, 0.3)
+        .setBlendMode(Phaser.BlendModes.ADD);
+
+      let core: Phaser.GameObjects.GameObject;
+      if (
+        this.scene.textures.exists(ECHO_SHARD_ATLAS_KEY) &&
+        this.scene.textures.get(ECHO_SHARD_ATLAS_KEY).has(coinVariant)
+      ) {
+        const img = this.scene.add.image(0, 0, ECHO_SHARD_ATLAS_KEY, coinVariant);
+        const targetW = coinVariant === "coin_tilted" ? 42 : 36;
+        const aspect = img.width > 0 ? img.height / img.width : 1;
+        img.setDisplaySize(targetW, Math.round(targetW * aspect));
+        core = img;
+      } else {
+        core = this.scene.add
+          .polygon(0, 0, [0, -13, 9, -2, 5, 11, -5, 11, -9, -2], 0x2dd4bf, 0.96)
+          .setStrokeStyle(1.6, 0xccfbf1, 0.95);
+      }
+      container.add([outerHalo, innerHalo, core]);
+
+      const fallDist = Math.max(20, d.y - d.spawnY);
+      const flightDuration = Math.min(700, Math.max(380, Math.round(300 + Math.sqrt(fallDist) * 16)));
+      const peakLift = d.id.endsWith("_2") ? 52 : 42;
+      const bobTween = this.scene.tweens.addCounter({
+        from: 0,
+        to: 1,
+        duration: flightDuration,
+        onUpdate: (tw) => {
+          const p = tw.getValue() ?? 0;
+          container.x = Phaser.Math.Linear(d.spawnX, d.x, p);
+          const arcY =
+            (1 - p) * d.spawnY +
+            p * d.y -
+            4 * peakLift * p * (1 - p);
+          container.y = Math.min(d.y, arcY);
+          shadow.setAlpha(Math.max(0, (p - 0.35) * 0.72));
+        },
+        onComplete: () => {
+          container.setPosition(d.x, d.y);
+          shadow.setAlpha(0.48);
+          // Bounce 1
+          this.scene.tweens.add({
+            targets: container,
+            y: d.y - 14,
+            duration: 155,
+            yoyo: true,
+            ease: "Quad.easeOut",
+            onComplete: () => {
+              // Bounce 2 (smaller)
+              this.scene.tweens.add({
+                targets: container,
+                y: d.y - 6,
+                duration: 105,
+                yoyo: true,
+                ease: "Quad.easeOut",
+                onComplete: () => {
+                  // Subtle idle glow + gentle hover until collected
+                  this.scene.tweens.add({
+                    targets: container,
+                    y: d.y - 3,
+                    duration: 1350,
+                    yoyo: true,
+                    repeat: -1,
+                    ease: "Sine.easeInOut",
+                  });
+                },
+              });
+            },
+          });
+        },
+      });
+
+      if (d.id.includes("mite")) {
+        const flash = this.scene.add
+          .circle(d.spawnX, d.spawnY, 10, 0x5eead4, 0.52)
+          .setStrokeStyle(2, 0x99f6e4, 0.95)
+          .setBlendMode(Phaser.BlendModes.ADD)
+          .setDepth(10);
+        this.scene.tweens.add({
+          targets: flash,
+          scale: 3.1,
+          alpha: 0,
+          duration: 320,
+          ease: "Quad.easeOut",
+          onComplete: () => flash.destroy(),
+        });
+      }
+
+      for (let i = 0; i < 4; i += 1) {
+        const isStonePop = d.id.includes("pebble") && i % 2 === 1;
+        const spark = this.scene.add
+          .circle(d.spawnX, d.spawnY, isStonePop ? 2.8 : 2.3, isStonePop ? 0x94a3b8 : 0x5eead4, 0.9)
+          .setBlendMode(isStonePop ? Phaser.BlendModes.NORMAL : Phaser.BlendModes.ADD)
+          .setDepth(10);
+        this.scene.tweens.add({
+          targets: spark,
+          x: d.x + Phaser.Math.Between(-24, 24),
+          y: d.y - Phaser.Math.Between(16, 40),
+          alpha: 0,
+          duration: 380,
+          onComplete: () => spark.destroy(),
+        });
+      }
+
+      this.droppedShardViews.set(d.id, {
+        x: d.x,
+        y: d.y,
+        container,
+        shadow,
+        bobTween,
+      });
     }
   }
 
@@ -1638,11 +1997,12 @@ export class CoopObjectsView {
     this.ownedObjects.length = 0;
     this.levers.length = 0;
     this.shortcutWalls.length = 0;
+    this.bossExitLockVisual = null;
     this.transitions.length = 0;
     this.checkpoints.length = 0;
     this.secrets.length = 0;
     for (const sh of this.shards) {
-      sh.bobTween.stop();
+      sh.bobTween?.stop();
     }
     this.shards.length = 0;
   }

@@ -31,7 +31,7 @@ type PulsingGlow = {
 };
 
 type SwayingFlora = {
-  sprite: Phaser.GameObjects.Image;
+  sprite: Phaser.GameObjects.Image | Phaser.GameObjects.Container;
   baseAngle: number;
   ampAngle: number;
   phase: number;
@@ -72,6 +72,12 @@ export class HollowBloomArtLayer {
   private readonly swayingFlora: SwayingFlora[] = [];
   private readonly spinningGears: SpinningGear[] = [];
   private readonly driftingSpores: DriftingSpore[] = [];
+  private arenaDomeGlow: Phaser.GameObjects.Ellipse | null = null;
+  private arenaLotus: Phaser.GameObjects.Image | null = null;
+  private arenaHeartGlow: Phaser.GameObjects.Arc | null = null;
+  private arenaRuneRing: Phaser.GameObjects.Ellipse | null = null;
+  private arenaCorruptMode: "dormant" | "active" | "purified" = "dormant";
+  private arenaPhase: 1 | 2 | 3 = 1;
   private animPhase = 0;
 
   constructor(scene: Phaser.Scene) {
@@ -435,6 +441,8 @@ export class HollowBloomArtLayer {
       { x: 3025, topY: 594, w: 540, h: 205 }, // Upper Conservatory -> Lower Crypt
       { x: 3040, topY: 810, w: 480, h: 285 }, // Lower Crypt -> Spore Depths pool floor
       { x: 3635, topY: 760, w: 185, h: 170 }, // East step down -> Approach floor
+      { x: 2160, topY: 1238, w: 195, h: 128 }, // Spore Depths West Sunken Ruin -> seabed
+      { x: 2895, topY: 1258, w: 205, h: 108 }, // Spore Depths East Sunken Ruin -> seabed
       { x: 4330, topY: 762, w: 195, h: 162 }, // Arena West Flank support
       { x: 5880, topY: 762, w: 195, h: 162 }, // Arena East Flank support
     ];
@@ -492,7 +500,7 @@ export class HollowBloomArtLayer {
       );
     }
 
-    // Anchor Alcove [3622..4040] visually up to cavern vault
+    // Anchor Alcove [3622..4040] visually up to cavern vault + bioluminescent secret aura
     for (const px of [3645, 4015]) {
       this.track(
         this.scene.add
@@ -503,6 +511,37 @@ export class HollowBloomArtLayer {
           .setDepth(-2.5)
       );
     }
+    const alcoveGlow = this.track(
+      this.scene.add
+        .ellipse(3910, 265, 220, 140, 0xe879f9, 0.16)
+        .setBlendMode(Phaser.BlendModes.ADD)
+        .setDepth(-1.2)
+    );
+    this.pulsingGlows.push({
+      sprite: alcoveGlow,
+      baseAlpha: 0.12,
+      ampAlpha: 0.08,
+      baseScaleX: 0.96,
+      baseScaleY: 0.96,
+      ampScale: 0.05,
+      phase: 0.4,
+      speed: 1.4,
+    });
+    const alcoveLotus = this.track(
+      this.scene.add
+        .image(3865, 342, HOLLOW_BLOOM_ASSET_KEYS.MUSH_PROPS, "hb_lotus_small")
+        .setOrigin(0.5, 1)
+        .setDisplaySize(78, 86)
+        .setAlpha(0.92)
+        .setDepth(-0.4)
+    );
+    this.swayingFlora.push({
+      sprite: alcoveLotus,
+      baseAngle: 0,
+      ampAngle: 2.4,
+      phase: 1.7,
+      speed: 1.1,
+    });
     void colliders;
   }
 
@@ -566,6 +605,7 @@ export class HollowBloomArtLayer {
         .setBlendMode(Phaser.BlendModes.ADD)
         .setDepth(-6.4)
     );
+    this.arenaDomeGlow = domeGlow;
     this.pulsingGlows.push({
       sprite: domeGlow,
       baseAlpha: 0.09,
@@ -600,12 +640,14 @@ export class HollowBloomArtLayer {
           .setAlpha(0.98)
           .setDepth(-2.8)
       );
+      this.arenaLotus = lotus;
       const heartGlow = this.track(
         this.scene.add
           .circle(arenaCenterX, 710, 120, 0xf472b6, 0.18)
           .setBlendMode(Phaser.BlendModes.ADD)
           .setDepth(-2.7)
       );
+      this.arenaHeartGlow = heartGlow;
       this.pulsingGlows.push({
         sprite: heartGlow,
         baseAlpha: 0.14,
@@ -619,9 +661,9 @@ export class HollowBloomArtLayer {
       void lotus;
     }
 
-    // Perimeter columns, banners, and side fungi framing Arena
+    // Perimeter columns, ceremonial approach pillars, banners, and dormant lotus rune rings
     if (bloomReady) {
-      for (const px of [4265, 6118]) {
+      for (const px of [4055, 4265, 6118]) {
         this.track(
           this.scene.add
             .image(px, 924, HOLLOW_BLOOM_ASSET_KEYS.MUSH_PROPS, "hb_pillar_mossy")
@@ -630,6 +672,23 @@ export class HollowBloomArtLayer {
             .setDepth(-2.5)
         );
       }
+      const runeRing = this.track(
+        this.scene.add
+          .ellipse(arenaCenterX, 916, 460, 26, 0xf472b6, 0.24)
+          .setBlendMode(Phaser.BlendModes.ADD)
+          .setDepth(-1.2)
+      );
+      this.arenaRuneRing = runeRing;
+      this.pulsingGlows.push({
+        sprite: runeRing,
+        baseAlpha: 0.18,
+        ampAlpha: 0.12,
+        baseScaleX: 0.96,
+        baseScaleY: 1,
+        ampScale: 0.04,
+        phase: 0.9,
+        speed: 1.1,
+      });
       for (const bx of [4375, 5960]) {
         this.track(
           this.scene.add
@@ -649,56 +708,155 @@ export class HollowBloomArtLayer {
     }
   }
 
+  public setArenaCorruptedState(
+    mode: "dormant" | "active" | "purified",
+    phase: 1 | 2 | 3 = 1
+  ): void {
+    if (this.arenaCorruptMode === mode && this.arenaPhase === phase) {
+      return;
+    }
+    this.arenaCorruptMode = mode;
+    this.arenaPhase = phase;
+    if (mode === "active") {
+      const crimson = phase === 3 ? 0xef4444 : 0xdc2626;
+      this.arenaDomeGlow?.setFillStyle(crimson, phase === 3 ? 0.2 : 0.15);
+      this.arenaHeartGlow?.setFillStyle(crimson, phase === 3 ? 0.36 : 0.26);
+      this.arenaRuneRing?.setFillStyle(0xf87171, phase === 3 ? 0.48 : 0.34);
+      this.arenaLotus?.setTint(phase === 3 ? 0xffb4b4 : 0xffd1d1);
+    } else if (mode === "purified") {
+      this.arenaDomeGlow?.setFillStyle(0x38bdf8, 0.14);
+      this.arenaHeartGlow?.setFillStyle(0x67e8f9, 0.26);
+      this.arenaRuneRing?.setFillStyle(0xa5f3fc, 0.34);
+      this.arenaLotus?.clearTint();
+    } else {
+      this.arenaDomeGlow?.setFillStyle(0xc026d3, 0.11);
+      this.arenaHeartGlow?.setFillStyle(0xf472b6, 0.18);
+      this.arenaRuneRing?.setFillStyle(0xf472b6, 0.24);
+      this.arenaLotus?.clearTint();
+    }
+  }
+
   private createWaterfallsAndPools(
     waterZones: RectBounds[],
     shelterReady: boolean,
     bloomReady: boolean
   ): void {
-    // 1. SOURCED WATERFALLS pouring out of carved aqueduct spillways!
+    // 1. NATURAL CEILING WATERFALLS pouring from rocky cave fissures high in the canopy
     const cascades = [
-      { x: 1475, spoutY: 165, bottomY: 1360, width: 148 },
-      { x: 2475, spoutY: 420, bottomY: 1360, width: 92 },
-      { x: 3520, spoutY: 545, bottomY: 1360, width: 82 },
+      { x: 1475, spoutY: 34, bottomY: 1360, width: 134 },
+      { x: 2475, spoutY: 34, bottomY: 1360, width: 88 },
+      { x: 3520, spoutY: 34, bottomY: 1360, width: 80 },
     ];
 
     for (const wf of cascades) {
-      // Mount carved mossy aqueduct spout at waterfall origin
+      // Natural cave-ceiling rock fissure & overhanging root framing at y ≈ 0..56
+      const fissureGfx = this.track(this.scene.add.graphics().setDepth(-1.05));
+      fissureGfx.fillStyle(0x070a1b, 0.96);
+      fissureGfx.fillEllipse(wf.x, wf.spoutY + 6, wf.width * 1.35, 36);
+      fissureGfx.fillStyle(0x1b2442, 0.92);
+      fissureGfx.fillEllipse(wf.x - wf.width * 0.48, wf.spoutY + 4, wf.width * 0.65, 32);
+      fissureGfx.fillEllipse(wf.x + wf.width * 0.48, wf.spoutY + 4, wf.width * 0.65, 32);
+      // Soft cyan bioluminescent mist inside the fissure mouth
+      const fissureGlow = this.track(
+        this.scene.add
+          .ellipse(wf.x, wf.spoutY + 14, wf.width * 1.1, 28, 0x67e8f9, 0.28)
+          .setBlendMode(Phaser.BlendModes.ADD)
+          .setDepth(-1.0)
+      );
+      this.pulsingGlows.push({
+        sprite: fissureGlow,
+        baseAlpha: 0.2,
+        ampAlpha: 0.1,
+        baseScaleX: 0.96,
+        baseScaleY: 0.95,
+        ampScale: 0.06,
+        phase: wf.x * 0.015,
+        speed: 1.9,
+      });
+
       if (bloomReady) {
         this.track(
           this.scene.add
-            .image(wf.x, wf.spoutY - 12, HOLLOW_BLOOM_ASSET_KEYS.ARCH, "hb_aqueduct_spout")
-            .setOrigin(0.5, 0.25)
-            .setDisplaySize(wf.width * 1.48, wf.width * 1.32)
+            .image(wf.x - wf.width * 0.36, 12, HOLLOW_BLOOM_ASSET_KEYS.ARCH, "hb_root_canopy_bough")
+            .setOrigin(0.5, 0)
+            .setDisplaySize(wf.width * 1.55, 86)
+            .setTint(0x3a2e63)
             .setAlpha(0.95)
-            .setDepth(-1.1)
+            .setDepth(-0.95)
+        );
+        this.track(
+          this.scene.add
+            .image(wf.x + wf.width * 0.36, 10, HOLLOW_BLOOM_ASSET_KEYS.ARCH, "hb_root_canopy_bough")
+            .setOrigin(0.5, 0)
+            .setFlipX(true)
+            .setDisplaySize(wf.width * 1.55, 84)
+            .setTint(0x312654)
+            .setAlpha(0.95)
+            .setDepth(-0.95)
         );
       }
 
       const flowH = wf.bottomY - wf.spoutY;
-      // Back mist layer
+      // Back mist layer (wider soft column)
       const backStream = this.track(
         this.scene.add
-          .tileSprite(wf.x, wf.spoutY + 26, wf.width * 1.16, flowH - 26, HB_WATER_FLOW_KEY)
+          .tileSprite(wf.x, wf.spoutY + 10, wf.width * 1.18, flowH - 10, HB_WATER_FLOW_KEY)
           .setOrigin(0.5, 0)
-          .setAlpha(0.45)
+          .setAlpha(0.42)
           .setDepth(-1.7)
       );
-      this.waterfallFlows.push({ sprite: backStream, vy: 135 });
+      this.waterfallFlows.push({ sprite: backStream, vy: 140 });
+
+      // Translucent cyan-violet mid stream
+      const midStream = this.track(
+        this.scene.add
+          .tileSprite(wf.x, wf.spoutY + 10, wf.width * 0.92, flowH - 10, HB_WATER_FLOW_KEY)
+          .setOrigin(0.5, 0)
+          .setTint(0xa5f3fc)
+          .setAlpha(0.36)
+          .setDepth(-1.5)
+      );
+      this.waterfallFlows.push({ sprite: midStream, vy: 185 });
 
       // Crisp fast white foam core streaks
       const frontStreaks = this.track(
         this.scene.add
-          .tileSprite(wf.x, wf.spoutY + 26, wf.width * 0.84, flowH - 26, HB_WATER_STREAK_KEY)
+          .tileSprite(wf.x, wf.spoutY + 12, wf.width * 0.72, flowH - 12, HB_WATER_STREAK_KEY)
           .setOrigin(0.5, 0)
-          .setAlpha(0.76)
+          .setAlpha(0.74)
           .setDepth(-1.35)
       );
-      this.waterfallFlows.push({ sprite: frontStreaks, vy: 220 });
+      this.waterfallFlows.push({ sprite: frontStreaks, vy: 235 });
 
-      // Foaming plunge ring & mist cloud where stream strikes pool at y = 1090
+      // Falling mist droplets along the cascade
+      for (let d = 0; d < 6; d += 1) {
+        const dx = wf.x + ((d - 2.5) / 2.5) * (wf.width * 0.44);
+        const startY = wf.spoutY + 30 + ((d * 173) % 920);
+        const droplet = this.track(
+          this.scene.add
+            .circle(dx, startY, d % 2 === 0 ? 2.2 : 1.6, 0xbae6fd, 0.55)
+            .setBlendMode(Phaser.BlendModes.ADD)
+            .setDepth(-1.25)
+        );
+        this.driftingSpores.push({
+          sprite: droplet,
+          baseX: dx,
+          vy: 230 + (d % 3) * 35,
+          phase: d * 1.1 + wf.x * 0.01,
+          speed: 2.2,
+          baseAlpha: 0.28,
+          ampAlpha: 0.35,
+          minY: wf.spoutY + 18,
+          maxY: 1094,
+          resetY: wf.spoutY + 20,
+          bobX: 5,
+        });
+      }
+
+      // Foaming plunge ring, surface ripple & mist cloud where stream strikes pool at y = 1090
       const plungeFoam = this.track(
         this.scene.add
-          .ellipse(wf.x, 1094, wf.width * 1.85, 42, 0xe0f2fe, 0.34)
+          .ellipse(wf.x, 1094, wf.width * 1.95, 40, 0xe0f2fe, 0.36)
           .setBlendMode(Phaser.BlendModes.ADD)
           .setDepth(6.7)
       );
@@ -708,9 +866,26 @@ export class HollowBloomArtLayer {
         ampAlpha: 0.16,
         baseScaleX: 0.94,
         baseScaleY: 0.94,
-        ampScale: 0.1,
+        ampScale: 0.11,
         phase: wf.x * 0.01,
-        speed: 2.5,
+        speed: 2.6,
+      });
+
+      const rippleRing = this.track(
+        this.scene.add
+          .ellipse(wf.x, 1092, wf.width * 2.55, 18, 0x67e8f9, 0.26)
+          .setBlendMode(Phaser.BlendModes.ADD)
+          .setDepth(6.75)
+      );
+      this.pulsingGlows.push({
+        sprite: rippleRing,
+        baseAlpha: 0.12,
+        ampAlpha: 0.18,
+        baseScaleX: 0.88,
+        baseScaleY: 0.9,
+        ampScale: 0.22,
+        phase: wf.x * 0.01 + 1.4,
+        speed: 2.1,
       });
     }
 
@@ -720,46 +895,71 @@ export class HollowBloomArtLayer {
       basin.fillGradientStyle(0x0c4f69, 0x0c4f69, 0x051829, 0x051829, 0.58, 0.58, 0.88, 0.88);
       basin.fillRect(wz.x, wz.y, wz.width, wz.height);
 
-      // Underwater cyan light rays refracting beneath water surface
+      // Underwater cyan light rays refracting and gently swaying beneath water surface
       for (let rx = wz.x + 260; rx < wz.x + wz.width - 200; rx += 540) {
-        this.track(
+        const ray = this.track(
           this.scene.add
             .image(rx, wz.y + 4, HB_VOLUMETRIC_RAY_KEY)
             .setOrigin(0.5, 0)
-            .setDisplaySize(165, wz.height - 16)
+            .setDisplaySize(175, wz.height - 16)
             .setTint(0x67e8f9)
-            .setAlpha(0.24)
+            .setAlpha(0.25)
             .setBlendMode(Phaser.BlendModes.ADD)
             .setDepth(-0.45)
         );
+        this.swayingFlora.push({
+          sprite: ray,
+          baseAngle: -4,
+          ampAngle: 2.2,
+          phase: rx * 0.008,
+          speed: 0.65,
+        });
       }
 
-      // Shimmering inverted bioluminescent mushroom reflections below surface
-      for (const refX of [1120, 1740, 2240, 3040, 3420]) {
+      // Glowing cyan/violet surface light patches & inverted mushroom reflections
+      for (const refX of [1120, 1460, 1740, 2240, 2650, 3040, 3420]) {
+        const isViolet = refX % 400 < 200;
+        const surfGlow = this.track(
+          this.scene.add
+            .ellipse(refX, wz.y + 2, 160, 16, isViolet ? 0xc084fc : 0x67e8f9, 0.2)
+            .setBlendMode(Phaser.BlendModes.ADD)
+            .setDepth(6.68)
+        );
+        this.pulsingGlows.push({
+          sprite: surfGlow,
+          baseAlpha: 0.12,
+          ampAlpha: 0.1,
+          baseScaleX: 0.9,
+          baseScaleY: 0.95,
+          ampScale: 0.12,
+          phase: refX * 0.013,
+          speed: 1.4,
+        });
+
         const refl = this.track(
           this.scene.add
-            .ellipse(refX, wz.y + 62, 130, 34, refX % 400 < 200 ? 0xe879f9 : 0x38bdf8, 0.16)
+            .ellipse(refX, wz.y + 62, 138, 36, isViolet ? 0xe879f9 : 0x38bdf8, 0.18)
             .setBlendMode(Phaser.BlendModes.ADD)
             .setDepth(-0.3)
         );
         this.pulsingGlows.push({
           sprite: refl,
-          baseAlpha: 0.10,
-          ampAlpha: 0.08,
+          baseAlpha: 0.11,
+          ampAlpha: 0.09,
           baseScaleX: 0.92,
           baseScaleY: 0.95,
-          ampScale: 0.12,
+          ampScale: 0.14,
           phase: refX * 0.01,
           speed: 1.6,
         });
       }
 
-      // Two layered horizontal surface ripples
+      // Three layered horizontal surface ripples & shimmering wave currents
       const surfaceA = this.track(
         this.scene.add
           .tileSprite(wz.x, wz.y - 5, wz.width, 40, HB_WATER_SHIMMER_KEY)
           .setOrigin(0, 0)
-          .setAlpha(0.84)
+          .setAlpha(0.86)
           .setDepth(6.6)
       );
       const surfaceB = this.track(
@@ -767,11 +967,57 @@ export class HollowBloomArtLayer {
           .tileSprite(wz.x, wz.y - 2, wz.width, 32, HB_WATER_SHIMMER_KEY)
           .setOrigin(0, 0)
           .setTint(0xd8b4fe)
-          .setAlpha(0.42)
+          .setAlpha(0.45)
           .setDepth(6.65)
       );
-      this.waterSurfaces.push({ sprite: surfaceA, vx: 22, baseY: wz.y - 5 });
-      this.waterSurfaces.push({ sprite: surfaceB, vx: -16, baseY: wz.y - 2 });
+      const surfaceC = this.track(
+        this.scene.add
+          .tileSprite(wz.x, wz.y - 7, wz.width, 18, HB_WATER_SHIMMER_KEY)
+          .setOrigin(0, 0)
+          .setTint(0xa5f3fc)
+          .setAlpha(0.55)
+          .setBlendMode(Phaser.BlendModes.ADD)
+          .setDepth(6.7)
+      );
+      this.waterSurfaces.push({ sprite: surfaceA, vx: 24, baseY: wz.y - 5 });
+      this.waterSurfaces.push({ sprite: surfaceB, vx: -18, baseY: wz.y - 2 });
+      this.waterSurfaces.push({ sprite: surfaceC, vx: 38, baseY: wz.y - 7 });
+
+      // Underwater sunken ruin arches & gentle rising spore bubbles in Spore Depths
+      if (bloomReady) {
+        for (const ux of [1560, 2150, 2890, 3400]) {
+          this.track(
+            this.scene.add
+              .image(ux, wz.y + wz.height + 2, HOLLOW_BLOOM_ASSET_KEYS.ARCH, "hb_ruin_wall_arch")
+              .setOrigin(0.5, 1)
+              .setDisplaySize(230, 175)
+              .setTint(0x3b7b94)
+              .setAlpha(0.56)
+              .setDepth(-0.65)
+          );
+        }
+      }
+      for (let bx = wz.x + 190; bx < wz.x + wz.width - 140; bx += 220) {
+        const bubble = this.track(
+          this.scene.add
+            .circle(bx, wz.y + 185, 2.4, 0x99f6e4, 0.45)
+            .setBlendMode(Phaser.BlendModes.ADD)
+            .setDepth(-0.2)
+        );
+        this.driftingSpores.push({
+          sprite: bubble,
+          baseX: bx,
+          vy: -16 - (bx % 5),
+          phase: bx * 0.02,
+          speed: 1.4,
+          baseAlpha: 0.25,
+          ampAlpha: 0.3,
+          minY: wz.y + 12,
+          maxY: wz.y + wz.height - 16,
+          resetY: wz.y + wz.height - 20,
+          bobX: 8,
+        });
+      }
 
       // Pool natural rocky/root banks at both edges + swaying aquatic cave lotuses
       if (bloomReady) {
@@ -855,44 +1101,124 @@ export class HollowBloomArtLayer {
         }
       }
 
-      if (shelterReady && this.scene.textures.exists(SHELTER_ASSET_KEYS.CLIMB_ROOTS)) {
-        const trunk = this.track(
-          this.scene.add
-            .tileSprite(cx, cz.y, 38, cz.height, SHELTER_ASSET_KEYS.CLIMB_ROOTS)
-            .setOrigin(0.5, 0)
-            .setTint(0x7dd3fc)
-            .setAlpha(0.82)
-            .setDepth(0.6)
-        );
-        trunk.tilePositionX = 120;
+      // Living multi-tendril fungal-forest vine cluster (intertwined stems, leaves, glowing buds, gentle sway)
+      const vineContainer = this.track(this.scene.add.container(cx, cz.y).setDepth(0.88));
+      const vineGfx = this.scene.add.graphics();
+      vineContainer.add(vineGfx);
+
+      const h = cz.height;
+      const steps = Math.max(16, Math.round(h / 18));
+      const seed = cx * 0.017;
+
+      const drawTendril = (
+        amp: number,
+        freq: number,
+        phase: number,
+        baseThickness: number,
+        outerColor: number,
+        innerColor: number,
+        alpha: number
+      ) => {
+        for (let i = 0; i < steps; i += 1) {
+          const t0 = i / steps;
+          const t1 = (i + 1) / steps;
+          const y0 = t0 * h;
+          const y1 = t1 * h;
+          const x0 = Math.sin(t0 * freq + phase) * amp * (0.45 + 0.55 * Math.sin(t0 * Math.PI));
+          const x1 = Math.sin(t1 * freq + phase) * amp * (0.45 + 0.55 * Math.sin(t1 * Math.PI));
+          const taper = 1 - t0 * 0.28 + Math.sin(t0 * 11 + phase) * 0.14;
+          const w = Math.max(2.2, baseThickness * taper);
+          vineGfx.lineStyle(w + 2.4, outerColor, alpha * 0.92);
+          vineGfx.lineBetween(x0, y0, x1, y1);
+          vineGfx.lineStyle(Math.max(1.4, w * 0.52), innerColor, alpha);
+          vineGfx.lineBetween(x0 - 0.8, y0, x1 - 0.8, y1);
+        }
+      };
+
+      // Primary twisting woody-violet stem, secondary teal moss tendril, tertiary rootlet
+      drawTendril(10.5, 6.4, seed, 8.5, 0x1e1638, 0x4b3878, 0.98);
+      drawTendril(13.5, 9.2, seed + 2.1, 5.4, 0x133845, 0x2dd4bf, 0.88);
+      drawTendril(8.0, 12.6, seed + 4.3, 3.4, 0x2a1f4d, 0x7dd3fc, 0.82);
+
+      // Small branching offshoots, fungal leaves, and glowing cyan/violet buds along the vine
+      const budCount = Math.max(4, Math.floor(h / 95));
+      for (let b = 1; b <= budCount; b += 1) {
+        const tb = b / (budCount + 1);
+        const by = tb * h;
+        const bx = Math.sin(tb * 6.4 + seed) * 10.5 * (0.45 + 0.55 * Math.sin(tb * Math.PI));
+        const dir = b % 2 === 0 ? 1 : -1;
+        const tipX = bx + dir * (13 + (b % 3) * 5);
+        const tipY = by + 10 + (b % 2) * 6;
+
+        vineGfx.lineStyle(2.2, 0x2d4a5e, 0.9);
+        vineGfx.lineBetween(bx, by, tipX, tipY);
+        // Small organic leaf / fungal frond
+        vineGfx.fillStyle(b % 3 === 0 ? 0x1d4e5c : 0x3b2863, 0.9);
+        vineGfx.fillEllipse(bx + dir * 9, by + 4, 11, 5.5);
+
+        const isCyan = b % 2 === 0;
+        const budColor = isCyan ? 0x67e8f9 : 0xe879f9;
+        const budCore = this.scene.add.circle(tipX, tipY, 3.0, budColor, 0.92);
+        const budGlow = this.scene.add
+          .circle(tipX, tipY, 9.5, budColor, 0.28)
+          .setBlendMode(Phaser.BlendModes.ADD);
+        vineContainer.add([budGlow, budCore]);
+        this.pulsingGlows.push({
+          sprite: budGlow,
+          baseAlpha: 0.16,
+          ampAlpha: 0.18,
+          baseScaleX: 0.9,
+          baseScaleY: 0.9,
+          ampScale: 0.18,
+          phase: seed + b * 0.9,
+          speed: 1.7,
+        });
       }
 
-      if (bloomReady) {
-        const vine = this.track(
-          this.scene.add
-            .image(cx, cz.y, HOLLOW_BLOOM_ASSET_KEYS.MUSH_PROPS, "hb_tendril_vine")
-            .setOrigin(0.5, 0)
-            .setDisplaySize(60, cz.height)
-            .setAlpha(0.96)
-            .setDepth(0.95)
-        );
-        this.swayingFlora.push({
-          sprite: vine,
-          baseAngle: 0,
-          ampAngle: 1.0,
-          phase: cx * 0.01,
-          speed: 0.95,
-        });
+      this.swayingFlora.push({
+        sprite: vineContainer,
+        baseAngle: 0,
+        ampAngle: 1.1,
+        phase: seed,
+        speed: 0.85,
+      });
 
+      // Secondary independent hanging rootlet beside main vine for depth & motion
+      const sideContainer = this.track(
+        this.scene.add.container(cx + (cz.x % 2 === 0 ? 15 : -15), cz.y + 10).setDepth(0.75)
+      );
+      const sideGfx = this.scene.add.graphics();
+      const sideH = Math.min(h * 0.68, 280);
+      const sideSteps = Math.max(8, Math.round(sideH / 20));
+      for (let i = 0; i < sideSteps; i += 1) {
+        const t0 = i / sideSteps;
+        const t1 = (i + 1) / sideSteps;
+        const x0 = Math.sin(t0 * 7.5 + seed + 1.2) * 7;
+        const x1 = Math.sin(t1 * 7.5 + seed + 1.2) * 7;
+        sideGfx.lineStyle(Math.max(1.5, 3.2 * (1 - t0 * 0.4)), 0x2a3b52, 0.78);
+        sideGfx.lineBetween(x0, t0 * sideH, x1, t1 * sideH);
+      }
+      sideContainer.add(sideGfx);
+      this.swayingFlora.push({
+        sprite: sideContainer,
+        baseAngle: 0,
+        ampAngle: 1.8,
+        phase: seed + 1.7,
+        speed: 1.25,
+      });
+
+      if (bloomReady || shelterReady) {
         // Ground vine base into rocky/root cushion if submerged or near bottom
-        this.track(
-          this.scene.add
-            .image(cx, cz.y + cz.height + 16, HOLLOW_BLOOM_ASSET_KEYS.ARCH, "hb_root_wrap_left")
-            .setOrigin(0.5, 1)
-            .setDisplaySize(110, 62)
-            .setAlpha(0.88)
-            .setDepth(0.5)
-        );
+        if (bloomReady) {
+          this.track(
+            this.scene.add
+              .image(cx, cz.y + cz.height + 16, HOLLOW_BLOOM_ASSET_KEYS.ARCH, "hb_root_wrap_left")
+              .setOrigin(0.5, 1)
+              .setDisplaySize(110, 62)
+              .setAlpha(0.88)
+              .setDepth(0.5)
+          );
+        }
       }
     }
     void colliders;

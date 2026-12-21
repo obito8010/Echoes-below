@@ -1,0 +1,255 @@
+{
+  "frames": {
+    "coin_single": {
+      "frame": {
+        "x": 4,
+        "y": 4,
+        "w": 129,
+        "h": 131
+      },
+      "rotated": false,
+      "trimmed": false,
+      "spriteSourceSize": {
+        "x": 0,
+        "y": 0,
+        "w": 129,
+        "h": 131
+      },
+      "sourceSize": {
+        "w": 129,
+        "h": 131
+      }
+    },
+    "coin_tilted": {
+      "frame": {
+        "x": 137,
+        "y": 4,
+        "w": 181,
+        "h": 188
+      },
+      "rotated": false,
+      "trimmed": false,
+      "spriteSourceSize": {
+        "x": 0,
+        "y": 0,
+        "w": 181,
+        "h": 188
+      },
+      "sourceSize": {
+        "w": 181,
+        "h": 188
+      }
+    },
+    "coin_pair": {
+      "frame": {
+        "x": 322,
+        "y": 4,
+        "w": 149,
+        "h": 129
+      },
+      "rotated": false,
+      "trimmed": false,
+      "spriteSourceSize": {
+        "x": 0,
+        "y": 0,
+        "w": 149,
+        "h": 129
+      },
+      "sourceSize": {
+        "w": 149,
+        "h": 129
+      }
+    },
+    "coin_trio": {
+      "frame": {
+        "x": 475,
+        "y": 4,
+        "w": 146,
+        "h": 118
+      },
+      "rotated": false,
+      "trimmed": false,
+      "spriteSourceSize": {
+        "x": 0,
+        "y": 0,
+        "w": 146,
+        "h": 118
+      },
+      "sourceSize": {
+        "w": 146,
+        "h": 118
+      }
+    },
+    "coin_stack": {
+      "frame": {
+        "x": 625,
+        "y": 4,
+        "w": 124,
+        "h": 137
+      },
+      "rotated": false,
+      "trimmed": false,
+      "spriteSourceSize": {
+        "x": 0,
+        "y": 0,
+        "w": 124,
+        "h": 137
+      },
+      "sourceSize": {
+        "w": 124,
+        "h": 137
+      }
+    },
+    "coin_pile_large": {
+      "frame": {
+        "x": 753,
+        "y": 4,
+        "w": 173,
+        "h": 138
+      },
+      "rotated": false,
+      "trimmed": false,
+      "spriteSourceSize": {
+        "x": 0,
+        "y": 0,
+        "w": 173,
+        "h": 138
+      },
+      "sourceSize": {
+        "w": 173,
+        "h": 138
+      }
+    },
+    "rock_single": {
+      "frame": {
+        "x": 4,
+        "y": 196,
+        "w": 130,
+        "h": 187
+      },
+      "rotated": false,
+      "trimmed": false,
+      "spriteSourceSize": {
+        "x": 0,
+        "y": 0,
+        "w": 130,
+        "h": 187
+      },
+      "sourceSize": {
+        "w": 130,
+        "h": 187
+      }
+    },
+    "rock_pair": {
+      "frame": {
+        "x": 138,
+        "y": 196,
+        "w": 164,
+        "h": 187
+      },
+      "rotated": false,
+      "trimmed": false,
+      "spriteSourceSize": {
+        "x": 0,
+        "y": 0,
+        "w": 164,
+        "h": 187
+      },
+      "sourceSize": {
+        "w": 164,
+        "h": 187
+      }
+    },
+    "roots_cluster": {
+      "frame": {
+        "x": 306,
+        "y": 196,
+        "w": 155,
+        "h": 188
+      },
+      "rotated": false,
+      "trimmed": false,
+      "spriteSourceSize": {
+        "x": 0,
+        "y": 0,
+        "w": 155,
+        "h": 188
+      },
+      "sourceSize": {
+        "w": 155,
+        "h": 188
+      }
+    },
+    "cave_stash": {
+      "frame": {
+        "x": 465,
+        "y": 196,
+        "w": 158,
+        "h": 119
+      },
+      "rotated": false,
+      "trimmed": false,
+      "spriteSourceSize": {
+        "x": 0,
+        "y": 0,
+        "w": 158,
+        "h": 119
+      },
+      "sourceSize": {
+        "w": 158,
+        "h": 119
+      }
+    },
+    "urn_spill": {
+      "frame": {
+        "x": 627,
+        "y": 196,
+        "w": 144,
+        "h": 108
+      },
+      "rotated": false,
+      "trimmed": false,
+      "spriteSourceSize": {
+        "x": 0,
+        "y": 0,
+        "w": 144,
+        "h": 108
+      },
+      "sourceSize": {
+        "w": 144,
+        "h": 108
+      }
+    },
+    "mound_pile": {
+      "frame": {
+        "x": 775,
+        "y": 196,
+        "w": 179,
+        "h": 121
+      },
+      "rotated": false,
+      "trimmed": false,
+      "spriteSourceSize": {
+        "x": 0,
+        "y": 0,
+        "w": 179,
+        "h": 121
+      },
+      "sourceSize": {
+        "w": 179,
+        "h": 121
+      }
+    }
+  },
+  "meta": {
+    "app": "Echoes Below Asset Extractor",
+    "version": "1.0",
+    "image": "echo_shards.png",
+    "format": "RGBA8888",
+    "size": {
+      "w": 958,
+      "h": 388
+    },
+    "scale": "1"
+  }
+}

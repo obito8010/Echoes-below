@@ -1,6 +1,7 @@
 import Phaser from "phaser";
 import { GameSoundEffects } from "../audio/GameSoundEffects";
 import type {
+  LevelBouncePadSpec,
   LevelFallingPlatformSpec,
   LevelGearSwitchSpec,
   LevelMovingPlatformSpec,
@@ -72,9 +73,15 @@ type GearSwitchRuntime = {
 };
 
 type WaterJetRuntime = {
-  spec: Extract<LevelTimedTrapSpec, { kind: "water_jet" }>;
+  spec: Extract<LevelTimedTrapSpec, { kind: "water_jet" | "spore_burst" }>;
   gfx: Phaser.GameObjects.Graphics;
   wasActive: boolean;
+};
+
+type BouncePadRuntime = {
+  spec: LevelBouncePadSpec;
+  visual: Phaser.GameObjects.Container;
+  cooldownByActor: Map<Phaser.Physics.Arcade.Sprite, number>;
 };
 
 const SPIKE_FLOOR_TEX = "passage-static-spikes-v1";
@@ -94,6 +101,7 @@ export class PassageTrapsView {
   private readonly blades: BladeRuntime[] = [];
   private readonly gears: GearSwitchRuntime[] = [];
   private readonly waterJets: WaterJetRuntime[] = [];
+  private readonly bouncePads: BouncePadRuntime[] = [];
   private readonly actorSupport = new Map<Phaser.Physics.Arcade.Sprite, MovingRuntime>();
   private simTimeMs = 0;
 
@@ -108,6 +116,11 @@ export class PassageTrapsView {
     this.buildFallingPlatforms();
     this.buildTimedTraps();
     this.buildGearSwitches();
+    this.buildBouncePads();
+  }
+
+  isGearFlagActive(flagId: string): boolean {
+    return this.gears.some((g) => g.spec.flagId === flagId && g.activeRemainingMs > 0);
   }
 
   private track<T extends Phaser.GameObjects.GameObject>(obj: T): T {
@@ -401,36 +414,98 @@ export class PassageTrapsView {
           gfx,
           wasActive: false,
         });
+      } else if (tr.kind === "spore_burst") {
+        const gfx = this.track(this.scene.add.graphics().setDepth(6.9));
+        // Bioluminescent spore pod base
+        const pod = this.track(this.scene.add.graphics().setDepth(4.4));
+        pod.fillStyle(0x4c1d95, 0.96);
+        pod.fillEllipse(tr.x + tr.width * 0.5, tr.y + tr.height - 6, 36, 16);
+        pod.lineStyle(2, 0xe879f9, 0.85);
+        pod.strokeEllipse(tr.x + tr.width * 0.5, tr.y + tr.height - 6, 36, 16);
+        this.waterJets.push({
+          spec: tr,
+          gfx,
+          wasActive: false,
+        });
       }
+    }
+  }
+
+  private buildBouncePads(): void {
+    for (const pad of this.blueprint.bouncePads ?? []) {
+      const container = this.track(
+        this.scene.add.container(pad.x + pad.width / 2, pad.y - 6).setDepth(5.4)
+      );
+      const gfx = this.scene.add.graphics();
+      if (pad.kind === "mushroom_cap") {
+        // Springy bioluminescent violet-pink mushroom cap
+        gfx.fillStyle(0x701a75, 0.95);
+        gfx.fillEllipse(0, 4, pad.width * 0.34, 16);
+        gfx.fillStyle(0xd946ef, 0.96);
+        gfx.fillEllipse(0, -4, pad.width, 22);
+        gfx.lineStyle(2, 0xf5d0fe, 0.92);
+        gfx.strokeEllipse(0, -4, pad.width, 22);
+        gfx.fillStyle(0xfef08a, 0.78);
+        gfx.fillCircle(-pad.width * 0.22, -6, 3.2);
+        gfx.fillCircle(pad.width * 0.16, -8, 4);
+        gfx.fillCircle(pad.width * 0.3, -3, 2.5);
+      } else {
+        // Updraft cyan-teal Bloom Vent
+        gfx.fillStyle(0x134e4a, 0.95);
+        gfx.fillRoundedRect(-pad.width * 0.42, -2, pad.width * 0.84, 12, 4);
+        gfx.lineStyle(2, 0x5eead4, 0.9);
+        gfx.strokeRoundedRect(-pad.width * 0.42, -2, pad.width * 0.84, 12, 4);
+        gfx.fillStyle(0x99f6e4, 0.38);
+        gfx.fillEllipse(0, -16, pad.width * 0.72, 24);
+      }
+      container.add(gfx);
+      this.bouncePads.push({
+        spec: pad,
+        visual: container,
+        cooldownByActor: new Map(),
+      });
     }
   }
 
   private buildGearSwitches(): void {
     for (const gs of this.blueprint.gearSwitches ?? []) {
+      const isBloomRes = gs.flagId.startsWith("bloom_res");
       const ped = this.track(this.scene.add.graphics().setDepth(4.2));
-      ped.fillStyle(0x1b2930, 1);
+      ped.fillStyle(isBloomRes ? 0x1e1b4b : 0x1b2930, 1);
       ped.fillRoundedRect(gs.x - 22, gs.y - 26, 44, 26, 5);
-      ped.lineStyle(1.8, 0xf59e0b, 0.72);
+      ped.lineStyle(1.8, isBloomRes ? 0xe879f9 : 0xf59e0b, 0.78);
       ped.strokeRoundedRect(gs.x - 22, gs.y - 26, 44, 26, 5);
 
       const halo = this.track(
         this.scene.add
-          .circle(gs.x, gs.y - 42, 26, 0xf59e0b, 0.14)
+          .circle(gs.x, gs.y - 42, 26, isBloomRes ? 0xe879f9 : 0xf59e0b, 0.18)
           .setBlendMode(Phaser.BlendModes.ADD)
           .setDepth(4.3)
       );
       const cog = this.track(this.scene.add.container(gs.x, gs.y - 42).setDepth(5.2));
       const g = this.scene.add.graphics();
-      g.fillStyle(0xb45309, 1);
-      g.lineStyle(2, 0xfde68a, 0.9);
-      for (let i = 0; i < 6; i += 1) {
-        const a = (Math.PI * 2 * i) / 6;
-        g.fillCircle(Math.cos(a) * 15, Math.sin(a) * 15, 4);
+      if (isBloomRes) {
+        g.fillStyle(0xa21caf, 0.96);
+        g.lineStyle(2, 0xf5d0fe, 0.92);
+        for (let i = 0; i < 6; i += 1) {
+          const a = (Math.PI * 2 * i) / 6;
+          g.fillEllipse(Math.cos(a) * 11, Math.sin(a) * 11, 10, 6);
+        }
+        g.fillStyle(0x67e8f9, 0.95);
+        g.fillCircle(0, 0, 7);
+        g.strokeCircle(0, 0, 7);
+      } else {
+        g.fillStyle(0xb45309, 1);
+        g.lineStyle(2, 0xfde68a, 0.9);
+        for (let i = 0; i < 6; i += 1) {
+          const a = (Math.PI * 2 * i) / 6;
+          g.fillCircle(Math.cos(a) * 15, Math.sin(a) * 15, 4);
+        }
+        g.fillCircle(0, 0, 13);
+        g.strokeCircle(0, 0, 13);
+        g.fillStyle(0x1f2937, 1);
+        g.fillCircle(0, 0, 5);
       }
-      g.fillCircle(0, 0, 13);
-      g.strokeCircle(0, 0, 13);
-      g.fillStyle(0x1f2937, 1);
-      g.fillCircle(0, 0, 5);
       cog.add(g);
 
       this.gears.push({
@@ -501,11 +576,11 @@ export class PassageTrapsView {
     deltaMs: number,
     actors: Array<Phaser.Physics.Arcade.Sprite | null>,
     isMultiplayer: boolean
-  ): Array<{ kind: "spikes" | "crushing_gate" | "rotating_blade" | "water_jet"; hitbox: RectBounds }> {
+  ): Array<{ kind: "spikes" | "crushing_gate" | "rotating_blade" | "water_jet" | "spore_burst"; hitbox: RectBounds }> {
     const dt = Math.min(deltaMs, 50);
     this.simTimeMs += dt;
     const hazardsNow: Array<{
-      kind: "spikes" | "crushing_gate" | "rotating_blade" | "water_jet";
+      kind: "spikes" | "crushing_gate" | "rotating_blade" | "water_jet" | "spore_burst";
       hitbox: RectBounds;
     }> = [];
 
@@ -813,54 +888,96 @@ export class PassageTrapsView {
       });
     }
 
-    // 6. Pulsed Water Jet Bursts (telegraphed siphon vents)
+    // 6. Pulsed Water Jets & Spore Burst Plants
     for (const wj of this.waterJets) {
       const sp = wj.spec;
+      const isSpore = sp.kind === "spore_burst";
       const cycle = sp.idleMs + sp.telegraphMs + sp.activeMs;
       const phase = (this.simTimeMs + (sp.phaseOffsetMs ?? 0)) % cycle;
       wj.gfx.clear();
 
       if (phase < sp.idleMs) {
         wj.wasActive = false;
-        // Faint resting bubbles
         const pulse = 0.25 + 0.15 * Math.sin(this.simTimeMs * 0.008);
-        wj.gfx.fillStyle(0x38bdf8, pulse);
+        wj.gfx.fillStyle(isSpore ? 0xd946ef : 0x38bdf8, pulse);
         wj.gfx.fillRoundedRect(sp.x + sp.width * 0.28, sp.y + sp.height * 0.28, sp.width * 0.44, sp.height * 0.44, 6);
       } else if (phase < sp.idleMs + sp.telegraphMs) {
         wj.wasActive = false;
-        // High-contrast warning glow + turbulent pre-jet spray
         const blink = 0.45 + 0.35 * Math.sin(this.simTimeMs * 0.032);
-        wj.gfx.fillStyle(0xf59e0b, blink * 0.38);
+        wj.gfx.fillStyle(isSpore ? 0xf43f5e : 0xf59e0b, blink * 0.38);
         wj.gfx.fillRoundedRect(sp.x, sp.y, sp.width, sp.height, 8);
-        wj.gfx.lineStyle(2, 0xfde68a, blink);
+        wj.gfx.lineStyle(2, isSpore ? 0xfda4af : 0xfde68a, blink);
         wj.gfx.strokeRoundedRect(sp.x, sp.y, sp.width, sp.height, 8);
       } else {
         if (!wj.wasActive && actors[0]) {
-          GameSoundEffects.playWaterEntry(sp.x + sp.width * 0.5, actors[0].x);
+          if (isSpore) {
+            GameSoundEffects.playCrystalPulse(sp.x + sp.width * 0.5, actors[0].x);
+          } else {
+            GameSoundEffects.playWaterEntry(sp.x + sp.width * 0.5, actors[0].x);
+          }
         }
         wj.wasActive = true;
-        // Pressurized bright cyan/white water surge column
-        wj.gfx.fillStyle(0x22d3ee, 0.56);
-        wj.gfx.fillRoundedRect(sp.x, sp.y, sp.width, sp.height, 8);
-        wj.gfx.fillStyle(0xe0f2fe, 0.72);
-        wj.gfx.fillRoundedRect(
-          sp.x + sp.width * 0.22,
-          sp.y + sp.height * 0.06,
-          sp.width * 0.56,
-          sp.height * 0.88,
-          6
-        );
-        wj.gfx.lineStyle(2, 0xa5f3fc, 0.92);
-        wj.gfx.strokeRoundedRect(sp.x, sp.y, sp.width, sp.height, 8);
+        if (isSpore) {
+          wj.gfx.fillStyle(0xe879f9, 0.44);
+          wj.gfx.fillEllipse(sp.x + sp.width * 0.5, sp.y + sp.height * 0.45, sp.width, sp.height);
+          wj.gfx.fillStyle(0x67e8f9, 0.52);
+          wj.gfx.fillEllipse(sp.x + sp.width * 0.5, sp.y + sp.height * 0.45, sp.width * 0.58, sp.height * 0.65);
+          wj.gfx.lineStyle(2, 0xf5d0fe, 0.9);
+          wj.gfx.strokeEllipse(sp.x + sp.width * 0.5, sp.y + sp.height * 0.45, sp.width, sp.height);
+        } else {
+          wj.gfx.fillStyle(0x22d3ee, 0.56);
+          wj.gfx.fillRoundedRect(sp.x, sp.y, sp.width, sp.height, 8);
+          wj.gfx.fillStyle(0xe0f2fe, 0.72);
+          wj.gfx.fillRoundedRect(
+            sp.x + sp.width * 0.22,
+            sp.y + sp.height * 0.06,
+            sp.width * 0.56,
+            sp.height * 0.88,
+            6
+          );
+          wj.gfx.lineStyle(2, 0xa5f3fc, 0.92);
+          wj.gfx.strokeRoundedRect(sp.x, sp.y, sp.width, sp.height, 8);
+        }
 
         hazardsNow.push({
-          kind: "water_jet",
+          kind: sp.kind,
           hitbox: { x: sp.x, y: sp.y, width: sp.width, height: sp.height },
         });
       }
     }
 
-    // 7. Pulsed Water Jet Bursts (above) handled; gears updated in step 0.
+    // 7. Bouncing Mushroom Caps & Bloom Vents
+    for (const bp of this.bouncePads) {
+      const pad = bp.spec;
+      for (const [spr, cd] of bp.cooldownByActor.entries()) {
+        if (cd <= dt) bp.cooldownByActor.delete(spr);
+        else bp.cooldownByActor.set(spr, cd - dt);
+      }
+      for (const actor of actors) {
+        if (!actor) continue;
+        if (bp.cooldownByActor.has(actor)) continue;
+        const body = actor.body as Phaser.Physics.Arcade.Body | null;
+        if (!body || body.velocity.y < -60) continue;
+        if (
+          actor.x >= pad.x - 10 &&
+          actor.x <= pad.x + pad.width + 10 &&
+          actor.y >= pad.y - 16 &&
+          actor.y <= pad.y + 18
+        ) {
+          bp.cooldownByActor.set(actor, 240);
+          body.setVelocityY(pad.boostVy);
+          GameSoundEffects.playDoubleJump(pad.x + pad.width * 0.5, actors[0]?.x ?? pad.x);
+          this.scene.tweens.add({
+            targets: bp.visual,
+            scaleX: 1.18,
+            scaleY: 0.72,
+            duration: 95,
+            yoyo: true,
+            ease: "Quad.easeOut",
+          });
+        }
+      }
+    }
 
     return hazardsNow;
   }
@@ -877,5 +994,6 @@ export class PassageTrapsView {
     this.blades.length = 0;
     this.gears.length = 0;
     this.waterJets.length = 0;
+    this.bouncePads.length = 0;
   }
 }

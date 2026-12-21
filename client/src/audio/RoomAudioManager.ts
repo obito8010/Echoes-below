@@ -19,6 +19,7 @@ type RegionProfile = {
 
 type AmbienceLayer = {
   masterGain: GainNode;
+  bedFilter: BiquadFilterNode;
   sources: AudioScheduledSourceNode[];
   nodes: AudioNode[];
   accentTimer: number | null;
@@ -231,6 +232,7 @@ export class RoomAudioManager {
 
       const layer: AmbienceLayer = {
         masterGain,
+        bedFilter,
         sources: [bedSrc, lfo],
         nodes: [bedFilter, bedGain, lfoDepth, masterGain],
         accentTimer: null,
@@ -239,6 +241,31 @@ export class RoomAudioManager {
 
       this.activeLayer = layer;
       this.scheduleNextAccent(layer, profile.accentKind);
+    } catch {
+      // Ignore Web Audio edge errors
+    }
+  }
+
+  setHollowBloomZone(
+    zone: "forest" | "waterfall" | "depths" | "greenhouse" | "arena"
+  ): void {
+    const layer = this.activeLayer;
+    const ctx = SoundEngine.getContext();
+    if (!layer || !ctx) {
+      return;
+    }
+    const targetHz =
+      zone === "depths"
+        ? 230
+        : zone === "waterfall"
+          ? 680
+          : zone === "greenhouse"
+            ? 520
+            : zone === "arena"
+              ? 280
+              : 460;
+    try {
+      layer.bedFilter.frequency.setTargetAtTime(targetHz, ctx.currentTime, 0.35);
     } catch {
       // Ignore Web Audio edge errors
     }

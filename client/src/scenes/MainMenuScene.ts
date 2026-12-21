@@ -43,7 +43,7 @@ export class MainMenuScene extends Phaser.Scene {
         const testRoom = params.get("testRoom");
         const testSpawn = params.get("testSpawn");
         const roomId =
-          testRoom && /^room_\d{2}$/.test(testRoom) ? testRoom : "room_01";
+          testRoom && /^room_\d{2}(?:_[a-z]+)?$/.test(testRoom) ? testRoom : "room_01";
         this.scene.start("GameScene", {
           roomId,
           spawnKey: testSpawn ?? undefined,

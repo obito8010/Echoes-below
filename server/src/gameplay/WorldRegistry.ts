@@ -32,14 +32,18 @@ export type CrystalDef = {
   interactRadius: number;
 };
 
+export type EnemySpecies = "sentinel" | "pebble_tumbler" | "lantern_mite";
+
 export type EnemySpawnDef = {
   id: string;
+  species?: EnemySpecies;
   startX: number;
   y: number;
   minX: number;
   maxX: number;
   speed: number;
   hitRadius: number;
+  maxHp?: number;
 };
 
 export type HazardDef = {
@@ -114,7 +118,7 @@ export type TimedTrapDef =
     }
   | {
       id: string;
-      kind: "water_jet";
+      kind: "water_jet" | "spore_burst";
       x: number;
       y: number;
       width: number;
@@ -195,6 +199,8 @@ export type LeverDef = {
   interactRadius: number;
   flagId: string;
   notice: string;
+  requiredTimedFlags?: string[];
+  requiredFlagsReason?: string;
 };
 
 export type ShortcutWallDef = {
@@ -241,6 +247,7 @@ export type EchoShardDef = {
   x: number;
   y: number;
   collectRadius?: number;
+  value?: number;
 };
 
 export type ServerRoomBlueprint = {
@@ -256,12 +263,22 @@ export type ServerRoomBlueprint = {
   plates: PlateDef[];
   door: DoorDef | null;
   crystal: CrystalDef | null;
+  breakableProps?: Array<{
+    id: string;
+    kind: "bottle" | "jar" | "crate" | "relic_urn";
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+    shardDrop: number;
+  }>;
   trainingTarget?: TrainingTargetDef | null;
   trainingTargets?: TrainingTargetDef[];
   echoResonancePuzzle?: EchoResonancePuzzleDef | null;
   levers: LeverDef[];
   shortcutWalls: ShortcutWallDef[];
   enemies: EnemySpawnDef[];
+  groundSurfaces?: Array<{ left: number; top: number; width: number }>;
   listener: ListenerSpawnConfig | null;
   npc?: NpcDef | null;
   waterZones: ZoneDef[];
@@ -515,15 +532,23 @@ export const WORLD_ROOMS: Record<string, ServerRoomBlueprint> = {
     listener: null,
     npc: {
       id: "r2_shopkeeper",
-      name: "Bramble the Collector",
-      x: 910,
+      name: "Finneas the Rootmonger",
+      x: 960,
       y: 580,
-      interactRadius: 125,
+      interactRadius: 155,
       lines: [
-        "Mind your paws on the curios, little Kips. Echo Shards trade cleanly here.",
-        "Every charm remembers the cavern where it was woven — choose what calls to your lantern.",
+        "Step right up to the roots, little travelers! Finneas has wares forged from ancient Echoes.",
+        "Bring your Echo Shards—my spectacles never miss a worthy blade or relic!",
       ],
     },
+    breakableProps: [
+      { id: "shop_bottle_1", kind: "bottle", x: 560, y: 440, width: 26, height: 34, shardDrop: 1 },
+      { id: "shop_bottle_2", kind: "bottle", x: 690, y: 440, width: 26, height: 34, shardDrop: 0 },
+      { id: "shop_jar_1", kind: "jar", x: 355, y: 580, width: 32, height: 38, shardDrop: 1 },
+      { id: "shop_crate_1", kind: "crate", x: 430, y: 580, width: 42, height: 42, shardDrop: 0 },
+      { id: "shop_crate_2", kind: "crate", x: 745, y: 580, width: 42, height: 42, shardDrop: 1 },
+      { id: "shop_relic_1", kind: "relic_urn", x: 1185, y: 580, width: 36, height: 44, shardDrop: 2 },
+    ],
     waterZones: [],
     metalZones: [],
     hideZones: [],
@@ -553,6 +578,19 @@ export const WORLD_ROOMS: Record<string, ServerRoomBlueprint> = {
     worldWidth: 5200,
     worldHeight: 1320,
     pitThresholdY: 1290,
+    groundSurfaces: [
+      { left: 660, top: 650, width: 410 },
+      { left: 1095, top: 620, width: 165 },
+      { left: 890, top: 940, width: 230 },
+      { left: 1120, top: 950, width: 320 },
+      { left: 1905, top: 615, width: 185 },
+      { left: 2140, top: 710, width: 145 },
+      { left: 1935, top: 760, width: 220 },
+      { left: 2740, top: 840, width: 690 },
+      { left: 4025, top: 685, width: 150 },
+      { left: 4235, top: 660, width: 270 },
+      { left: 4160, top: 840, width: 460 },
+    ],
     spawns: {
       default: { spawnA: { x: 240, y: 900 }, spawnB: { x: 305, y: 900 } },
       from_west: { spawnA: { x: 240, y: 900 }, spawnB: { x: 305, y: 900 } },
@@ -652,13 +690,59 @@ export const WORLD_ROOMS: Record<string, ServerRoomBlueprint> = {
     ],
     enemies: [
       {
-        id: "r3_sentinel_2",
-        startX: 2980,
-        y: 790,
-        minX: 2840,
-        maxX: 3130,
-        speed: 135,
-        hitRadius: 32,
+        id: "r3_pebble_p2",
+        species: "pebble_tumbler",
+        startX: 1280,
+        y: 950,
+        minX: 1150,
+        maxX: 1410,
+        speed: 62,
+        hitRadius: 50,
+        maxHp: 4,
+      },
+      {
+        id: "r3_pebble_p3",
+        species: "pebble_tumbler",
+        startX: 2960,
+        y: 840,
+        minX: 2770,
+        maxX: 3140,
+        speed: 68,
+        hitRadius: 50,
+        maxHp: 4,
+      },
+      {
+        id: "r3_mite_l1",
+        species: "lantern_mite",
+        startX: 1060,
+        y: 530,
+        minX: 900,
+        maxX: 1230,
+        speed: 82,
+        hitRadius: 44,
+        maxHp: 3,
+      },
+      {
+        id: "r3_mite_l2",
+        species: "lantern_mite",
+        startX: 2085,
+        y: 475,
+        minX: 1940,
+        maxX: 2210,
+        speed: 86,
+        hitRadius: 44,
+        maxHp: 3,
+      },
+      {
+        id: "r3_mite_l3",
+        species: "lantern_mite",
+        startX: 4320,
+        y: 525,
+        minX: 4150,
+        maxX: 4470,
+        speed: 88,
+        hitRadius: 44,
+        maxHp: 3,
       },
     ],
     listener: null,
@@ -704,9 +788,15 @@ export const WORLD_ROOMS: Record<string, ServerRoomBlueprint> = {
       { id: "r3_sunken_secret", x: 2010, y: 840, width: 170, height: 140 },
     ],
     echoShards: [
-      { id: "r3_shard_aqueduct", x: 1665, y: 335, collectRadius: 44 },
-      { id: "r3_shard_sunken", x: 2105, y: 930, collectRadius: 44 },
-      { id: "r3_shard_mechanism", x: 3730, y: 335, collectRadius: 44 },
+      { id: "r3_shard_entrance_ledge", x: 335, y: 550, collectRadius: 48, value: 1 },
+      { id: "r3_shard_west_ledge", x: 1175, y: 620, collectRadius: 48, value: 3 },
+      { id: "r3_shard_aqueduct", x: 1665, y: 385, collectRadius: 48, value: 3 },
+      { id: "r3_shard_sunken", x: 2105, y: 935, collectRadius: 48, value: 3 },
+      { id: "r3_shard_canopy_stash", x: 2610, y: 400, collectRadius: 52, value: 10 },
+      { id: "r3_shard_rose_perch", x: 2895, y: 385, collectRadius: 48, value: 5 },
+      { id: "r3_shard_tower_shelf", x: 3235, y: 475, collectRadius: 48, value: 10 },
+      { id: "r3_shard_mechanism", x: 3655, y: 385, collectRadius: 48, value: 10 },
+      { id: "r3_shard_east_pier", x: 4100, y: 685, collectRadius: 48, value: 5 },
     ],
     transitions: [
       {
@@ -770,7 +860,31 @@ export const WORLD_ROOMS: Record<string, ServerRoomBlueprint> = {
         y: 560,
         interactRadius: 95,
         flagId: "lever_overgrowth_east",
-        notice: "Greenhouse Seal Lever Pulled — The Bloomwarden Domain & Eastern Gate Unsealed!",
+        requiredTimedFlags: ["bloom_res_1", "bloom_res_2"],
+        requiredFlagsReason:
+          "Awaken both Greenhouse Bloom Resonators first (Upper West & Lower Conservatory)!",
+        notice:
+          "Three Bloom Resonators Aligned — Giant Greenhouse Flower Awakened & Eastern Gate Unsealed!",
+      },
+    ],
+    gearSwitches: [
+      {
+        id: "r4_bloom_res_1",
+        x: 2810,
+        y: 560,
+        interactRadius: 84,
+        flagId: "bloom_res_1",
+        timedDurationMs: 22000,
+        notice: "Upper West Bloom Resonator Awakened (22s)!",
+      },
+      {
+        id: "r4_bloom_res_2",
+        x: 3040,
+        y: 780,
+        interactRadius: 84,
+        flagId: "bloom_res_2",
+        timedDurationMs: 22000,
+        notice: "Lower Conservatory Bloom Resonator Awakened (22s)!",
       },
     ],
     shortcutWalls: [
@@ -820,8 +934,24 @@ export const WORLD_ROOMS: Record<string, ServerRoomBlueprint> = {
     ],
     timedTraps: [
       { id: "r4_garden_spikes_1", kind: "timed_spikes", x: 1685, y: 660, width: 82, height: 22, safeMs: 1800, telegraphMs: 650, activeMs: 1350 },
+      { id: "r4_spore_burst_1", kind: "spore_burst", x: 1668, y: 478, width: 76, height: 52, dirX: 0, dirY: -1, idleMs: 2100, telegraphMs: 700, activeMs: 1100 },
+      { id: "r4_spore_burst_2", kind: "spore_burst", x: 3655, y: 866, width: 84, height: 54, dirX: 0, dirY: -1, idleMs: 2200, telegraphMs: 700, activeMs: 1100, phaseOffsetMs: 900 },
     ],
-    enemies: [],
+    enemies: [
+      { id: "r4_pebble_gardens", species: "pebble_tumbler", startX: 785, y: 680, minX: 675, maxX: 895, speed: 58, hitRadius: 50, maxHp: 4 },
+      { id: "r4_mite_canopy", species: "lantern_mite", startX: 1860, y: 345, minX: 1710, maxX: 2010, speed: 80, hitRadius: 44, maxHp: 3 },
+      { id: "r4_pebble_greenhouse", species: "pebble_tumbler", startX: 3040, y: 780, minX: 2810, maxX: 3270, speed: 64, hitRadius: 50, maxHp: 4 },
+      { id: "r4_mite_greenhouse", species: "lantern_mite", startX: 3040, y: 470, minX: 2840, maxX: 3260, speed: 84, hitRadius: 44, maxHp: 3 },
+      { id: "r4_pebble_approach", species: "pebble_tumbler", startX: 3820, y: 920, minX: 3600, maxX: 3960, speed: 68, hitRadius: 50, maxHp: 4 },
+    ],
+    groundSurfaces: [
+      { left: 650, top: 680, width: 270 },
+      { left: 1730, top: 430, width: 260 },
+      { left: 1565, top: 660, width: 280 },
+      { left: 2740, top: 560, width: 575 },
+      { left: 2780, top: 780, width: 520 },
+      { left: 3560, top: 920, width: 620 },
+    ],
     listener: null,
     npc: null,
     waterZones: [{ x: 920, y: 1090, width: 3030, height: 270 }],
@@ -860,10 +990,12 @@ export const WORLD_ROOMS: Record<string, ServerRoomBlueprint> = {
       { id: "r4_secret_bloom", x: 3825, y: 215, width: 195, height: 125 },
     ],
     echoShards: [
-      { id: "r4_shard_sanctuary_loft", x: 325, y: 332, collectRadius: 44 },
-      { id: "r4_shard_fungal_canopy", x: 1495, y: 328, collectRadius: 44 },
-      { id: "r4_shard_spore_depths", x: 1525, y: 1265, collectRadius: 46 },
-      { id: "r4_shard_hidden_alcove", x: 3935, y: 292, collectRadius: 44 },
+      { id: "r4_shard_sanctuary_loft", x: 325, y: 380, collectRadius: 48, value: 3 },
+      { id: "r4_shard_garden_perch", x: 1705, y: 530, collectRadius: 48, value: 1 },
+      { id: "r4_shard_fungal_canopy", x: 1495, y: 380, collectRadius: 48, value: 5 },
+      { id: "r4_shard_spore_depths", x: 1525, y: 1360, collectRadius: 48, value: 5 },
+      { id: "r4_shard_depths_east", x: 2895, y: 1230, collectRadius: 48, value: 3 },
+      { id: "r4_shard_hidden_alcove", x: 3935, y: 340, collectRadius: 52, value: 10 },
     ],
     transitions: [
       {
@@ -898,7 +1030,7 @@ export const WORLD_ROOMS: Record<string, ServerRoomBlueprint> = {
         width: 96,
         height: 140,
         requiresDoor: false,
-        requiredFlag: "lever_overgrowth_east",
+        requiredFlag: "boss_r4_corrupted_kip_defeated",
         triggerMode: "interact",
         direction: "east",
         targetRoomId: "room_05",

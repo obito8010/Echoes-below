@@ -1,103 +1,79 @@
+export type ShopItemCategory = "weapon_style" | "upgrade" | "vitality";
+
 export type ShopCharmItem = {
   id: string;
   name: string;
   priceShards: number;
   iconColor: string;
   accentColor: string;
-  category: "charm";
+  iconUrl: string;
+  textureKey: string;
+  category: ShopItemCategory;
   originShop: "sanctuary" | "archives";
-  plannedNote: string;
+  tagline: string;
   description: string;
 };
 
 /**
- * Modular Curio Shop catalog built around the shared Echo Shard currency.
- * Purchases are shared per team across Bramble's Sanctuary Curios and Nereid's Archive Exchange.
+ * Rootbound Curios catalog built around the shared Echo Shard currency.
+ * Sword & Dagger are selectable alternative combat styles (non-stackable).
  */
 export const SANCTUARY_SHOP_CATALOG: ShopCharmItem[] = [
   {
-    id: "charm_ember_pebble",
-    name: "Emberbound Pebble",
-    priceShards: 1,
-    iconColor: "#f59e0b",
-    accentColor: "#fde68a",
-    category: "charm",
-    originShop: "sanctuary",
-    plannedNote: "Kip Charm • Planned Slot",
-    description:
-      "A warm hearthstone carried by Ash-Kip scouts. Hums softly near Sanctuary embers.",
-  },
-  {
-    id: "charm_driftmoss_step",
-    name: "Driftmoss Step",
-    priceShards: 2,
-    iconColor: "#34d399",
-    accentColor: "#a7f3d0",
-    category: "charm",
-    originShop: "sanctuary",
-    plannedNote: "Kip Charm • Planned Slot",
-    description:
-      "Supple root fibers woven from high canopy vines. Kept by nimble cavern climbers.",
-  },
-  {
-    id: "charm_tideglass_drop",
-    name: "Tideglass Echo",
-    priceShards: 2,
-    iconColor: "#22d3ee",
-    accentColor: "#a5f3fc",
-    category: "charm",
-    originShop: "sanctuary",
-    plannedNote: "Kip Charm • Planned Slot",
-    description:
-      "A clear cistern droplet sealed inside quartz. Frost-Kip travelers prize its calm chime.",
-  },
-  {
-    id: "charm_resonant_seal",
-    name: "Resonant Twin-Seal",
-    priceShards: 3,
-    iconColor: "#c084fc",
-    accentColor: "#fde68a",
-    category: "charm",
-    originShop: "sanctuary",
-    plannedNote: "Co-op Charm • Planned Slot",
-    description:
-      "Twin amber-and-cyan crest medallion said to answer synchronized Echoes in unison.",
-  },
-  {
-    id: "charm_siphon_astrolabe",
-    name: "Siphon Astrolabe",
-    priceShards: 2,
+    id: "echo_sword",
+    name: "ECHO SWORD",
+    priceShards: 35,
     iconColor: "#38bdf8",
     accentColor: "#bae6fd",
-    category: "charm",
-    originShop: "archives",
-    plannedNote: "Archive Reliquary • Planned Slot",
+    iconUrl: "assets/shop/item_echo_sword.png",
+    textureKey: "shop_item_echo_sword",
+    category: "weapon_style",
+    originShop: "sanctuary",
+    tagline: "Melee Combat Style • Heavy Cleave",
     description:
-      "Brass celestial ring fished from the Rotating Stacks. Steadies footing amidst rising tides.",
+      "Unlocks a stronger melee combat style. Broad Echo cleaves strike harder and reach further.",
   },
   {
-    id: "charm_pearl_ink",
-    name: "Abyssal Pearl-Ink",
-    priceShards: 2,
-    iconColor: "#a855f7",
-    accentColor: "#e9d5ff",
-    category: "charm",
-    originShop: "archives",
-    plannedNote: "Archive Reliquary • Planned Slot",
-    description:
-      "Luminescent script vials preserved under deep water. Marks forgotten margins cleanly.",
-  },
-  {
-    id: "charm_deepwater_sigil",
-    name: "Deepwater Archivist Sigil",
-    priceShards: 3,
+    id: "echo_dagger",
+    name: "ECHO DAGGER",
+    priceShards: 25,
     iconColor: "#2dd4bf",
-    accentColor: "#fde68a",
-    category: "charm",
-    originShop: "archives",
-    plannedNote: "Co-op Archive Crest • Planned Slot",
+    accentColor: "#99f6e4",
+    iconUrl: "assets/shop/item_echo_dagger.png",
+    textureKey: "shop_item_echo_dagger",
+    category: "weapon_style",
+    originShop: "sanctuary",
+    tagline: "Melee Combat Style • Rapid Slash",
     description:
-      "An heirloom seal of the Drowned Library keepers, glowing brightest when two swim as one.",
+      "Unlocks a faster melee style with shorter reach. Quick Echo slashes cut recovery time.",
+  },
+  {
+    id: "echo_amplifier",
+    name: "ECHO AMPLIFIER",
+    priceShards: 40,
+    iconColor: "#67e8f9",
+    accentColor: "#fde68a",
+    iconUrl: "assets/shop/item_echo_amplifier.png",
+    textureKey: "shop_item_echo_amplifier",
+    category: "upgrade",
+    originShop: "sanctuary",
+    tagline: "Permanent Relic • Echo Resonance",
+    description:
+      "Improves Echo Claw effectiveness, widening resonance reach and boosting Echo energy gain.",
+  },
+  {
+    id: "heart_container",
+    name: "HEART CONTAINER",
+    priceShards: 30,
+    iconColor: "#f43f5e",
+    accentColor: "#fda4af",
+    iconUrl: "assets/shop/item_heart_container.png",
+    textureKey: "shop_item_heart_container",
+    category: "vitality",
+    originShop: "sanctuary",
+    tagline: "Permanent Vitality • +1 Max Heart",
+    description:
+      "Permanently adds one maximum health segment for both Ash-Kip and Frost-Kip.",
   },
 ];
 

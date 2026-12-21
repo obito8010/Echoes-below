@@ -4,6 +4,14 @@ import {
   type EchoClawDirection,
 } from "./EchoClawCombat.js";
 import {
+  CORRUPTED_KIP_BOSS_ID,
+  CORRUPTED_KIP_DEFEATED_FLAG,
+  CORRUPTED_KIP_REWARD_SHARDS,
+  CORRUPTED_KIP_REWARDED_FLAG,
+  CorruptedKipBossAI,
+  type SyncedBossState,
+} from "./CorruptedKipBoss.js";
+import {
   ListenerAI,
   type SoundKind,
   type SyncedListenerSnapshot,
@@ -91,12 +99,28 @@ export type SyncedPlayerState = {
 
 export type SyncedEnemyState = {
   id: string;
+  species: "sentinel" | "pebble_tumbler" | "lantern_mite";
   x: number;
   y: number;
   vx: number;
+  vy: number;
   facing: -1 | 1;
   mode: "patrol" | "alert" | "stunned";
   stunRemainingMs: number;
+  hp: number;
+  maxHp: number;
+  animState: string;
+  hitSeq: number;
+  flashActive: boolean;
+  stateTimerMs: number;
+  hitInvulnMs: number;
+  rollDistance: number;
+  baseY: number;
+  dashVx: number;
+  dashVy: number;
+  attackCooldownMs: number;
+  stompSeq?: number;
+  defeated: boolean;
 };
 
 export type SoundWaveBroadcast = {
@@ -134,6 +158,15 @@ export type EchoResonanceFeedbackKind =
   | "missed"
   | "wrong_character";
 
+export type DroppedShardState = {
+  id: string;
+  x: number;
+  y: number;
+  spawnX: number;
+  spawnY: number;
+  pickupGraceMs?: number;
+};
+
 export type WorldSnapshot = {
   serverTime: number;
   roomId: string;
@@ -154,7 +187,10 @@ export type WorldSnapshot = {
   };
   discoveredSecrets: string[];
   worldState: PersistentWorldStateSnapshot;
+  droppedShards?: DroppedShardState[];
   enemies: SyncedEnemyState[];
+  boss?: SyncedBossState | null;
+  bossArenaLocked?: boolean;
   listener: SyncedListenerSnapshot | null;
   sharedHealth: {
     currentHalfHearts: number;
@@ -200,6 +236,7 @@ export type WorldSnapshot = {
     totalShardsCollected: number;
     spentShards: number;
     purchasedIds: string[];
+    equippedWeaponStyle?: "claw" | "echo_sword" | "echo_dagger";
   };
   trapSync?: {
     simTimeMs: number;
@@ -294,12 +331,14 @@ export class CoopSimulation {
   private activeCheckpointId: string | null = null;
   private discoveredSecrets = new Set<string>();
   private enemies: SyncedEnemyState[] = [];
+  private roomBoss: CorruptedKipBossAI | null = null;
   private listener: ListenerAI | null = null;
   private expeditionComplete = false;
 
   private transitionLockMs = 0;
   private transitionSeq = 0;
   private hurtCooldownBySlot: Record<1 | 2, number> = { 1: 0, 2: 0 };
+  private stompCooldownBySlot: Record<1 | 2, number> = { 1: 0, 2: 0 };
   private stepSoundCooldownBySlot: Record<1 | 2, number> = { 1: 0, 2: 0 };
   private pebbleCooldownBySlot: Record<1 | 2, number> = { 1: 0, 2: 0 };
   private attackCooldownBySlot: Record<1 | 2, number> = { 1: 0, 2: 0 };
@@ -339,12 +378,19 @@ export class CoopSimulation {
   private readonly activatedShelters = new Set<string>();
   private readonly globalDiscoveredSecrets = new Set<string>();
   private readonly collectedShards = new Set<string>();
+  private totalShardsCurrency = 0;
   private readonly purchasedShopItems = new Set<string>();
+  private equippedWeaponStyle: "claw" | "echo_sword" | "echo_dagger" = "claw";
+
+  private getMaxHalfHearts(): number {
+    return this.purchasedShopItems.has("heart_container") ? 12 : MAX_SHARED_HALF_HEARTS;
+  }
   private spentEchoShards = 0;
   private readonly worldChanges = new Set<string>();
   private roomSimTimeMs = 0;
   private readonly fallingStates = new Map<string, { state: "solid" | "shaking" | "fallen"; timerMs: number }>();
   private readonly timedFlags = new Map<string, number>();
+  private roomDroppedShards: DroppedShardState[] = [];
 
   constructor(
     slot1: { sessionId: string | null; characterId: "character_a" | "character_b" },
@@ -361,11 +407,16 @@ export class CoopSimulation {
       this.createInitialPlayer(2, slot2.sessionId, slot2.characterId, spawn.spawnB),
     ];
     this.enemies = this.createEnemiesForRoom(this.room);
+    this.roomBoss =
+      this.roomId === "room_04"
+        ? new CorruptedKipBossAI(this.hasWorldFlag(CORRUPTED_KIP_DEFEATED_FLAG))
+        : null;
     this.listener = this.room.listener ? new ListenerAI(this.room.listener) : null;
     this.npcDialogueIndex = 0;
     this.roomSimTimeMs = 0;
     this.fallingStates.clear();
     this.timedFlags.clear();
+    this.roomDroppedShards = [];
   }
 
   getRoomId(): string {
@@ -619,15 +670,35 @@ export class CoopSimulation {
         ? "left"
         : "right";
 
-    this.attackCooldownBySlot[player.slot] = 260;
+    const activeStyle =
+      this.equippedWeaponStyle === "echo_sword" && this.purchasedShopItems.has("echo_sword")
+        ? "echo_sword"
+        : this.equippedWeaponStyle === "echo_dagger" && this.purchasedShopItems.has("echo_dagger")
+          ? "echo_dagger"
+          : "claw";
+    const hasAmplifier = this.purchasedShopItems.has("echo_amplifier");
+
+    this.attackCooldownBySlot[player.slot] =
+      activeStyle === "echo_dagger" ? 165 : activeStyle === "echo_sword" ? 290 : 260;
     this.attackSwingSeq += 1;
     const swingId = this.attackSwingSeq;
-    const hitbox = computeEchoClawHitbox(
+    const baseHitbox = computeEchoClawHitbox(
       player.x,
       player.y,
       direction,
       player.facing
     );
+    const styleScale = activeStyle === "echo_sword" ? 1.18 : activeStyle === "echo_dagger" ? 0.82 : 1.0;
+    const ampScale = hasAmplifier ? 1.18 : 1.0;
+    const reachScale = styleScale * ampScale;
+    const hCx = baseHitbox.left + baseHitbox.width * 0.5;
+    const hCy = baseHitbox.top + baseHitbox.height * 0.5;
+    const hitbox = {
+      left: hCx - (baseHitbox.width * reachScale) * 0.5,
+      top: hCy - (baseHitbox.height * reachScale) * 0.5,
+      width: baseHitbox.width * reachScale,
+      height: baseHitbox.height * reachScale,
+    };
     const hits: EchoClawHitResult[] = [];
     let shortcutOpenedNotice: string | undefined;
 
@@ -692,7 +763,7 @@ export class CoopSimulation {
             this.unlockedPassages.add(resonance.flagId);
             this.worldChanges.add(`resonance:${resonance.flagId}`);
             this.echoMeter = Math.min(MAX_ECHO_METER, this.echoMeter + 35);
-            this.sharedHalfHearts = MAX_SHARED_HALF_HEARTS;
+            this.sharedHalfHearts = this.getMaxHalfHearts();
             shortcutOpenedNotice =
               "ECHO RESONANCE AWAKENED! Sanctuary Relic Vault Unsealed (+35 Echo & Restored)";
           } else {
@@ -729,7 +800,7 @@ export class CoopSimulation {
             this.unlockedPassages.add(resonance.flagId);
             this.worldChanges.add(`resonance:${resonance.flagId}`);
             this.echoMeter = Math.min(MAX_ECHO_METER, this.echoMeter + 35);
-            this.sharedHalfHearts = MAX_SHARED_HALF_HEARTS;
+            this.sharedHalfHearts = this.getMaxHalfHearts();
             shortcutOpenedNotice =
               "ECHO RESONANCE AWAKENED! Sanctuary Relic Vault Unsealed (+35 Echo & Restored)";
           } else {
@@ -744,29 +815,105 @@ export class CoopSimulation {
       }
     }
 
-    // 2. Check Sentinels (stuns briefly + fills Echo Meter once per swing per sentinel)
-    for (const enemy of this.enemies) {
-      if (this.hitSwingsByTarget.get(enemy.id) === swingId) {
+    // 2. Check Sentinels, Pebble Tumblers & Lantern Mites (once per swing + invuln + wall occlusion)
+    for (let i = 0; i < this.enemies.length; i += 1) {
+      const enemy = this.enemies[i];
+      const def = this.room.enemies[i];
+      if (enemy.defeated || enemy.hitInvulnMs > 0 || this.hitSwingsByTarget.get(enemy.id) === swingId) {
         continue;
       }
+      const isGround = enemy.species === "pebble_tumbler";
+      const isMite = enemy.species === "lantern_mite";
+      const enemyCenterY = isGround ? enemy.y - 46 : enemy.y;
+      const boxW = isGround ? 96 : isMite ? 80 : 60;
+      const boxH = isGround ? 92 : isMite ? 80 : 56;
       const enemyBox = {
-        left: enemy.x - 28,
-        top: enemy.y - 54,
-        width: 56,
-        height: 54,
+        left: enemy.x - boxW / 2,
+        top: enemyCenterY - boxH / 2,
+        width: boxW,
+        height: boxH,
       };
-      if (rectsOverlap(hitbox, enemyBox)) {
+      if (
+        rectsOverlap(hitbox, enemyBox) &&
+        !this.isSegmentBlockedBySolid(player.x, player.y - 24, enemy.x, enemyCenterY)
+      ) {
         this.hitSwingsByTarget.set(enemy.id, swingId);
-        enemy.mode = "stunned";
-        enemy.stunRemainingMs = Math.max(enemy.stunRemainingMs, 1800);
-        enemy.vx = 0;
-        this.echoMeter = Math.min(MAX_ECHO_METER, this.echoMeter + 18);
+        enemy.hitSeq += 1;
+        enemy.hitInvulnMs = activeStyle === "echo_dagger" ? 200 : 280;
+        this.echoMeter = Math.min(MAX_ECHO_METER, this.echoMeter + (hasAmplifier ? 26 : 18));
+
+        if (enemy.maxHp > 0) {
+          const dmg = activeStyle === "echo_sword" ? 2 : 1;
+          enemy.hp = Math.max(0, enemy.hp - dmg);
+          if (enemy.hp <= 0) {
+            enemy.defeated = true;
+            enemy.mode = "stunned";
+            enemy.animState = "defeated";
+            enemy.vx = 0;
+            enemy.vy = 0;
+            enemy.flashActive = false;
+            this.spawnEnemyEchoShardDrops(enemy, def);
+          } else {
+            enemy.mode = "stunned";
+            enemy.animState = "hurt";
+            enemy.stunRemainingMs =
+              enemy.species === "pebble_tumbler" ? (enemy.hp === 1 ? 620 : 420) : 440;
+            enemy.vx = 0;
+            enemy.vy = 0;
+            enemy.flashActive = false;
+            if (def) {
+              const kbDir = enemy.x >= player.x ? 1 : -1;
+              enemy.x = Math.max(def.minX, Math.min(def.maxX, enemy.x + kbDir * 14));
+            }
+          }
+        } else {
+          enemy.mode = "stunned";
+          enemy.stunRemainingMs = Math.max(enemy.stunRemainingMs, 1800);
+          enemy.vx = 0;
+        }
         hits.push({
           targetId: enemy.id,
           kind: "sentinel",
           x: enemy.x,
-          y: enemy.y - 26,
+          y: enemyCenterY,
         });
+      }
+    }
+
+    // 2b. Check Stage 04 Mini-Boss (The Corrupted Kip)
+    if (
+      this.roomBoss &&
+      this.roomBoss.canTakeDamage() &&
+      this.hitSwingsByTarget.get(CORRUPTED_KIP_BOSS_ID) !== swingId
+    ) {
+      const bossBox = this.roomBoss.getHitbox();
+      const bossCy = bossBox.top + bossBox.height * 0.5;
+      if (
+        rectsOverlap(hitbox, bossBox) &&
+        !this.isSegmentBlockedBySolid(player.x, player.y - 24, this.roomBoss.x, bossCy)
+      ) {
+        const dmg = (activeStyle === "echo_sword" ? 3 : 2) + (hasAmplifier ? 1 : 0);
+        const hitRes = this.roomBoss.applyPlayerAttackHit(player.x, dmg);
+        if (hitRes.accepted) {
+          this.hitSwingsByTarget.set(CORRUPTED_KIP_BOSS_ID, swingId);
+          this.echoMeter = Math.min(MAX_ECHO_METER, this.echoMeter + (hasAmplifier ? 24 : 16));
+          hits.push({
+            targetId: CORRUPTED_KIP_BOSS_ID,
+            kind: "sentinel",
+            x: this.roomBoss.x,
+            y: bossCy,
+          });
+          if (hitRes.defeatedNow && this.roomBoss.consumeDefeatEvent()) {
+            this.openedShortcuts.add(CORRUPTED_KIP_DEFEATED_FLAG);
+            if (!this.openedShortcuts.has(CORRUPTED_KIP_REWARDED_FLAG)) {
+              this.openedShortcuts.add(CORRUPTED_KIP_REWARDED_FLAG);
+              this.totalShardsCurrency += CORRUPTED_KIP_REWARD_SHARDS;
+              shortcutOpenedNotice = `THE CORRUPTED KIP DEFEATED — Arena Purified! (+${CORRUPTED_KIP_REWARD_SHARDS} Echo Shards)`;
+            } else {
+              shortcutOpenedNotice = "THE CORRUPTED KIP DEFEATED — Stage 05 Exit Unlocked!";
+            }
+          }
+        }
       }
     }
 
@@ -834,6 +981,46 @@ export class CoopSimulation {
           x: gs.x,
           y: gs.y - 36,
         });
+      }
+    }
+
+    // 5. Breakable Shop Props (bottles, jars, crates, relic urn) with physical shard drops
+    for (const prop of this.room.breakableProps ?? []) {
+      const flag = `broken_prop:${prop.id}`;
+      if (this.hasWorldFlag(flag) || this.hitSwingsByTarget.get(prop.id) === swingId) {
+        continue;
+      }
+      const propBox = {
+        left: prop.x - prop.width * 0.5,
+        top: prop.y - prop.height,
+        width: prop.width,
+        height: prop.height,
+      };
+      if (rectsOverlap(hitbox, propBox)) {
+        this.hitSwingsByTarget.set(prop.id, swingId);
+        this.openedShortcuts.add(flag);
+        this.worldChanges.add(flag);
+        hits.push({
+          targetId: prop.id,
+          kind: "training_target",
+          x: prop.x,
+          y: prop.y - prop.height * 0.5,
+        });
+        for (let s = 0; s < prop.shardDrop; s += 1) {
+          const dropId = `${prop.id}_drop_${s + 1}`;
+          if (this.collectedShards.has(dropId)) continue;
+          const offset = prop.shardDrop === 2 ? (s === 0 ? -24 : 24) : 14;
+          const targetX = Math.max(80, Math.min(1200, prop.x + offset));
+          const groundTop = this.findNearestGroundY(targetX, prop.y - 24);
+          this.roomDroppedShards.push({
+            id: dropId,
+            x: targetX,
+            y: groundTop - 18,
+            spawnX: prop.x,
+            spawnY: prop.y - 20,
+            pickupGraceMs: 850,
+          });
+        }
       }
     }
 
@@ -957,6 +1144,19 @@ export class CoopSimulation {
           reason: "This mechanism has already been unlocked.",
         };
       }
+      if (lever.requiredTimedFlags && lever.requiredTimedFlags.length > 0) {
+        const allReady = lever.requiredTimedFlags.every(
+          (f) => (this.timedFlags.get(f) ?? 0) > 0
+        );
+        if (!allReady) {
+          return {
+            accepted: false,
+            reason:
+              lever.requiredFlagsReason ??
+              "Activate the connected timed mechanisms first!",
+          };
+        }
+      }
       this.activatedLevers.add(lever.flagId);
       this.unlockedPassages.add(lever.flagId);
       this.worldChanges.add(`lever:${lever.flagId}`);
@@ -1040,7 +1240,7 @@ export class CoopSimulation {
 
     if (this.room.isShelter) {
       this.crystalCooldownMs = 1200;
-      this.sharedHalfHearts = MAX_SHARED_HALF_HEARTS;
+      this.sharedHalfHearts = this.getMaxHalfHearts();
       const nestCp = this.room.checkpoints[0];
       if (nestCp) {
         this.activeCheckpointId = nestCp.id;
@@ -1061,9 +1261,16 @@ export class CoopSimulation {
 
     this.crystalCooldownMs = 6000;
     for (const enemy of this.enemies) {
+      if (enemy.defeated) continue;
       enemy.mode = "stunned";
       enemy.stunRemainingMs = 4000;
       enemy.vx = 0;
+      enemy.vy = 0;
+      if (enemy.species !== "sentinel") {
+        enemy.animState = "dizzy";
+        enemy.stateTimerMs = 4000;
+        enemy.flashActive = false;
+      }
     }
     this.listener?.repel(crystal.x);
 
@@ -1072,7 +1279,8 @@ export class CoopSimulation {
 
   step(deltaMs: number): {
     snapshot: WorldSnapshot;
-    hurtPlayers: Array<{ sessionId: string; source: string; respawn?: { x: number; y: number } }>;
+    hurtPlayers: Array<{ sessionId: string; source: string; respawn?: { x: number; y: number }; knockbackDir?: -1 | 1 }>;
+    stompEvents: Array<{ sessionId: string; enemyId: string; x: number; y: number }>;
     soundWaves: SoundWaveBroadcast[];
     activatedCheckpoint: string | null;
     discoveredSecret: string | null;
@@ -1099,12 +1307,15 @@ export class CoopSimulation {
       sessionId: string;
       source: string;
       respawn?: { x: number; y: number };
+      knockbackDir?: -1 | 1;
     }> = [];
+    const stompEvents: Array<{ sessionId: string; enemyId: string; x: number; y: number }> = [];
     let activatedCheckpoint: string | null = null;
     let discoveredSecret: string | null = null;
     const newlyCollectedShards: Array<{
       shardId: string;
       roomId: string;
+      value: number;
       collectedCount: number;
       roomShardCount: number;
     }> = [];
@@ -1149,6 +1360,12 @@ export class CoopSimulation {
         this.hurtCooldownBySlot[slot] = Math.max(
           0,
           this.hurtCooldownBySlot[slot] - deltaMs
+        );
+      }
+      if (this.stompCooldownBySlot[slot] > 0) {
+        this.stompCooldownBySlot[slot] = Math.max(
+          0,
+          this.stompCooldownBySlot[slot] - deltaMs
         );
       }
       if (this.stepSoundCooldownBySlot[slot] > 0) {
@@ -1278,7 +1495,7 @@ export class CoopSimulation {
       if (!touched) {
         continue;
       }
-      const needsHeal = this.room.isShelter && this.sharedHalfHearts < MAX_SHARED_HALF_HEARTS;
+      const needsHeal = this.room.isShelter && this.sharedHalfHearts < this.getMaxHalfHearts();
       const alreadyActive = cp.id === this.activeCheckpointId;
       if (alreadyActive && !needsHeal) {
         continue;
@@ -1294,7 +1511,7 @@ export class CoopSimulation {
         spawnB: { ...cp.spawnB },
       };
       if (this.room.isShelter || this.roomId === "room_01") {
-        this.sharedHalfHearts = MAX_SHARED_HALF_HEARTS;
+        this.sharedHalfHearts = this.getMaxHalfHearts();
       }
       if (this.room.isShelter) {
         this.activatedShelters.add(this.room.regionId);
@@ -1339,7 +1556,9 @@ export class CoopSimulation {
           Math.hypot(p.x - shard.x, p.y - 24 - shard.y) <= radius
       );
       if (touched) {
+        const value = shard.value ?? 1;
         this.collectedShards.add(shard.id);
+        this.totalShardsCurrency += value;
         this.worldChanges.add(`shard:${shard.id}`);
         this.echoMeter = Math.min(MAX_ECHO_METER, this.echoMeter + 10);
         const roomCollectedCount = roomShards.filter((s) =>
@@ -1348,6 +1567,40 @@ export class CoopSimulation {
         newlyCollectedShards.push({
           shardId: shard.id,
           roomId: this.roomId,
+          value,
+          collectedCount: roomCollectedCount,
+          roomShardCount: roomShards.length,
+        });
+      }
+    }
+
+    // 3c. Enemy-Dropped Echo Shards (server-authoritative, shared & deduped)
+    for (const drop of this.roomDroppedShards) {
+      if (this.collectedShards.has(drop.id)) {
+        continue;
+      }
+      if ((drop.pickupGraceMs ?? 0) > 0) {
+        drop.pickupGraceMs = Math.max(0, (drop.pickupGraceMs ?? 0) - deltaMs);
+        continue;
+      }
+      const touched = this.players.some(
+        (p) =>
+          p.connected &&
+          Math.abs(p.x - drop.x) <= 28 &&
+          Math.abs(p.y - 24 - drop.y) <= 32
+      );
+      if (touched) {
+        this.collectedShards.add(drop.id);
+        this.totalShardsCurrency += 1;
+        this.worldChanges.add(`shard:${drop.id}`);
+        this.echoMeter = Math.min(MAX_ECHO_METER, this.echoMeter + 10);
+        const roomCollectedCount = roomShards.filter((s) =>
+          this.collectedShards.has(s.id)
+        ).length;
+        newlyCollectedShards.push({
+          shardId: drop.id,
+          roomId: this.roomId,
+          value: 1,
           collectedCount: roomCollectedCount,
           roomShardCount: roomShards.length,
         });
@@ -1389,9 +1642,51 @@ export class CoopSimulation {
     }
 
     // 5. Authoritative Sentinel patrols & contact hits
-    const enemyTransition = this.updateEnemies(deltaMs, dt, hurtPlayers);
+    const enemyTransition = this.updateEnemies(deltaMs, dt, hurtPlayers, stompEvents);
     if (enemyTransition && !transitionedTo) {
       transitionedTo = enemyTransition;
+    }
+
+    // 5b. Authoritative Stage 04 Mini-Boss AI & damage
+    if (this.roomBoss) {
+      const bossHits = this.roomBoss.step(
+        deltaMs,
+        this.players.map((p) => ({
+          sessionId: p.sessionId ?? "",
+          x: p.x,
+          y: p.y,
+          connected: Boolean(p.connected && p.sessionId),
+        }))
+      );
+      for (const bHit of bossHits) {
+        const target = this.players.find((p) => p.sessionId === bHit.sessionId);
+        if (!target || !target.connected || this.hurtCooldownBySlot[target.slot] > 0) {
+          continue;
+        }
+        this.hurtCooldownBySlot[target.slot] = 1150;
+        const res = this.applyTeamDamage(
+          target,
+          bHit.halfHeartsCost,
+          bHit.source,
+          undefined,
+          hurtPlayers,
+          bHit.knockbackDir
+        );
+        if (res.transition && !transitionedTo) {
+          transitionedTo = res.transition;
+        }
+        if (res.restored) {
+          this.roomBoss.resetForRetry();
+          break;
+        }
+      }
+      if (this.roomBoss.isEncounterLocked()) {
+        for (const p of this.players) {
+          if (p.connected) {
+            p.x = Math.max(4200, Math.min(6055, p.x));
+          }
+        }
+      }
     }
 
     // 6. Environmental Hazards
@@ -1454,6 +1749,7 @@ export class CoopSimulation {
     return {
       snapshot,
       hurtPlayers,
+      stompEvents,
       soundWaves,
       activatedCheckpoint,
       discoveredSecret,
@@ -1575,11 +1871,14 @@ export class CoopSimulation {
         collectedShards: Array.from(this.collectedShards),
         worldChanges: Array.from(this.worldChanges),
       },
+      droppedShards: this.roomDroppedShards.filter((d) => !this.collectedShards.has(d.id)),
       enemies: this.enemies.map((e) => ({ ...e })),
+      boss: this.roomBoss ? this.roomBoss.toSnapshot() : null,
+      bossArenaLocked: Boolean(this.roomBoss?.isEncounterLocked()),
       listener: this.listener ? this.listener.getSnapshot() : null,
       sharedHealth: {
         currentHalfHearts: this.sharedHalfHearts,
-        maxHalfHearts: MAX_SHARED_HALF_HEARTS,
+        maxHalfHearts: this.getMaxHalfHearts(),
         invulnerable: this.devInvulnerable,
       },
       echoMeter: {
@@ -1627,10 +1926,11 @@ export class CoopSimulation {
           }
         : null,
       shopState: {
-        availableShards: Math.max(0, this.collectedShards.size - this.spentEchoShards),
-        totalShardsCollected: this.collectedShards.size,
+        availableShards: Math.max(0, this.totalShardsCurrency - this.spentEchoShards),
+        totalShardsCollected: this.totalShardsCurrency,
         spentShards: this.spentEchoShards,
         purchasedIds: Array.from(this.purchasedShopItems),
+        equippedWeaponStyle: this.equippedWeaponStyle,
       },
       trapSync:
         (this.room.movingPlatforms?.length ?? 0) > 0 ||
@@ -1674,7 +1974,7 @@ export class CoopSimulation {
     if (this.purchasedShopItems.has(item.id)) {
       return { accepted: false, reason: `${item.name} is already owned.` };
     }
-    const available = this.collectedShards.size - this.spentEchoShards;
+    const available = this.totalShardsCurrency - this.spentEchoShards;
     if (available < item.priceShards) {
       return {
         accepted: false,
@@ -1684,10 +1984,31 @@ export class CoopSimulation {
     this.spentEchoShards += item.priceShards;
     this.purchasedShopItems.add(item.id);
     this.worldChanges.add(`shop:${item.id}`);
+    if (item.id === "echo_sword" || item.id === "echo_dagger") {
+      this.equippedWeaponStyle = item.id;
+    } else if (item.id === "heart_container") {
+      this.sharedHalfHearts = Math.min(this.getMaxHalfHearts(), this.sharedHalfHearts + 2);
+    }
     return {
       accepted: true,
       notice: `Purchased ${item.name} (${item.priceShards} Echo Shards)!`,
     };
+  }
+
+  handleEquipWeaponStyle(rawStyle: unknown): boolean {
+    if (rawStyle === "echo_sword" && this.purchasedShopItems.has("echo_sword")) {
+      this.equippedWeaponStyle = "echo_sword";
+      return true;
+    }
+    if (rawStyle === "echo_dagger" && this.purchasedShopItems.has("echo_dagger")) {
+      this.equippedWeaponStyle = "echo_dagger";
+      return true;
+    }
+    if (rawStyle === "claw") {
+      this.equippedWeaponStyle = "claw";
+      return true;
+    }
+    return false;
   }
 
   private hasWorldFlag(flagId: string): boolean {
@@ -1832,11 +2153,16 @@ export class CoopSimulation {
     this.players[1].atExitGate = false;
 
     this.enemies = this.createEnemiesForRoom(this.room);
+    this.roomBoss =
+      this.roomId === "room_04"
+        ? new CorruptedKipBossAI(this.hasWorldFlag(CORRUPTED_KIP_DEFEATED_FLAG))
+        : null;
     this.listener = this.room.listener ? new ListenerAI(this.room.listener) : null;
     this.npcDialogueIndex = 0;
     this.roomSimTimeMs = 0;
     this.fallingStates.clear();
     this.timedFlags.clear();
+    this.roomDroppedShards = [];
 
     return {
       roomId: this.roomId,
@@ -1853,7 +2179,8 @@ export class CoopSimulation {
     halfHeartsCost: number,
     source: string,
     respawn: { x: number; y: number } | undefined,
-    hurtPlayers: Array<{ sessionId: string; source: string; respawn?: { x: number; y: number } }>
+    hurtPlayers: Array<{ sessionId: string; source: string; respawn?: { x: number; y: number }; knockbackDir?: -1 | 1 }>,
+    knockbackDir?: -1 | 1
   ): {
     restored: boolean;
     transition: {
@@ -1869,18 +2196,18 @@ export class CoopSimulation {
       return { restored: false, transition: null };
     }
     if (this.devInvulnerable) {
-      hurtPlayers.push({ sessionId: target.sessionId, source, respawn });
+      hurtPlayers.push({ sessionId: target.sessionId, source, respawn, knockbackDir });
       return { restored: false, transition: null };
     }
 
     this.sharedHalfHearts = Math.max(0, this.sharedHalfHearts - halfHeartsCost);
     if (this.sharedHalfHearts > 0) {
-      hurtPlayers.push({ sessionId: target.sessionId, source, respawn });
+      hurtPlayers.push({ sessionId: target.sessionId, source, respawn, knockbackDir });
       return { restored: false, transition: null };
     }
 
-    // Shared team health depleted: restore full 5 hearts & return both players to last activated checkpoint
-    this.sharedHalfHearts = MAX_SHARED_HALF_HEARTS;
+    // Shared team health depleted: restore full team hearts & return both players to last activated checkpoint
+    this.sharedHalfHearts = this.getMaxHalfHearts();
     this.hurtCooldownBySlot[1] = 1400;
     this.hurtCooldownBySlot[2] = 1400;
     this.pendingTeamRestoreNotice =
@@ -1924,7 +2251,8 @@ export class CoopSimulation {
   private updateEnemies(
     deltaMs: number,
     dt: number,
-    hurtPlayers: Array<{ sessionId: string; source: string; respawn?: { x: number; y: number } }>
+    hurtPlayers: Array<{ sessionId: string; source: string; respawn?: { x: number; y: number }; knockbackDir?: -1 | 1 }>,
+    stompEvents: Array<{ sessionId: string; enemyId: string; x: number; y: number }>
   ): {
     roomId: string;
     roomTitle: string;
@@ -1944,7 +2272,23 @@ export class CoopSimulation {
     for (let i = 0; i < this.enemies.length; i += 1) {
       const enemy = this.enemies[i];
       const def = this.room.enemies[i];
-      if (!def) {
+      if (!def || enemy.defeated) {
+        continue;
+      }
+      if (enemy.hitInvulnMs > 0) {
+        enemy.hitInvulnMs = Math.max(0, enemy.hitInvulnMs - deltaMs);
+      }
+
+      if (enemy.species === "pebble_tumbler") {
+        this.tryPlayerStompEnemy(enemy, def, stompEvents);
+        const res = this.updatePebbleTumbler(enemy, def, dt, deltaMs, hurtPlayers);
+        if (res) return res;
+        continue;
+      }
+      if (enemy.species === "lantern_mite") {
+        this.tryPlayerStompEnemy(enemy, def, stompEvents);
+        const res = this.updateLanternMite(enemy, def, dt, deltaMs, hurtPlayers);
+        if (res) return res;
         continue;
       }
 
@@ -1999,7 +2343,7 @@ export class CoopSimulation {
   }
 
   private updateHazards(
-    hurtPlayers: Array<{ sessionId: string; source: string; respawn?: { x: number; y: number } }>
+    hurtPlayers: Array<{ sessionId: string; source: string; respawn?: { x: number; y: number }; knockbackDir?: -1 | 1 }>
   ): {
     roomId: string;
     roomTitle: string;
@@ -2091,7 +2435,7 @@ export class CoopSimulation {
           if (Math.hypot(p.x - bx, p.y - 24 - by) <= tr.radius + 10) {
             hitKind = "rotating_blade";
           }
-        } else if (tr.kind === "water_jet") {
+        } else if (tr.kind === "water_jet" || tr.kind === "spore_burst") {
           const cycle = tr.idleMs + tr.telegraphMs + tr.activeMs;
           const phase = (this.roomSimTimeMs + (tr.phaseOffsetMs ?? 0)) % cycle;
           if (
@@ -2101,7 +2445,7 @@ export class CoopSimulation {
             p.y >= tr.y &&
             p.y <= tr.y + tr.height + 14
           ) {
-            hitKind = "water_jet";
+            hitKind = tr.kind;
           }
         }
 
@@ -2165,16 +2509,711 @@ export class CoopSimulation {
     );
   }
 
+  private findNearestGroundY(x: number, fromY: number): number {
+    let bestTop = fromY + 24;
+    let found = false;
+    for (const s of this.room.groundSurfaces ?? []) {
+      if (x >= s.left + 8 && x <= s.left + s.width - 8 && s.top >= fromY - 8) {
+        if (!found || s.top < bestTop) {
+          bestTop = s.top;
+          found = true;
+        }
+      }
+    }
+    return bestTop;
+  }
+
+  private spawnEnemyEchoShardDrops(enemy: SyncedEnemyState, def?: EnemySpawnDef): void {
+    const dropFlag = `enemy_drop:${enemy.id}`;
+    if (this.worldChanges.has(dropFlag)) {
+      return;
+    }
+    const count =
+      enemy.species === "pebble_tumbler" ? 2 : enemy.species === "lantern_mite" ? 1 : 0;
+    if (count <= 0) {
+      return;
+    }
+    this.worldChanges.add(dropFlag);
+    const minX = def?.minX ?? enemy.x - 80;
+    const maxX = def?.maxX ?? enemy.x + 80;
+    const spawnY = enemy.species === "pebble_tumbler" ? enemy.y - 68 : enemy.y - 24;
+
+    for (let i = 0; i < count; i += 1) {
+      const id = `${enemy.id}_drop_${i + 1}`;
+      if (this.collectedShards.has(id)) {
+        continue;
+      }
+      const coinSpawnY =
+        enemy.species === "pebble_tumbler" ? enemy.y - (i === 0 ? 56 : 70) : enemy.y - 24;
+      const offsetX =
+        count === 2
+          ? i === 0
+            ? -44
+            : 44
+          : enemy.id.charCodeAt(enemy.id.length - 1) % 2 === 0
+            ? 36
+            : -36;
+      const targetX = Math.max(minX + 16, Math.min(maxX - 16, enemy.x + offsetX));
+      const groundTop = this.findNearestGroundY(targetX, coinSpawnY);
+      this.roomDroppedShards.push({
+        id,
+        x: targetX,
+        y: groundTop - 18,
+        spawnX: enemy.x,
+        spawnY: coinSpawnY,
+        pickupGraceMs: 850,
+      });
+    }
+  }
+
+  private tryPlayerStompEnemy(
+    enemy: SyncedEnemyState,
+    def: EnemySpawnDef,
+    stompEvents: Array<{ sessionId: string; enemyId: string; x: number; y: number }>
+  ): void {
+    if (enemy.defeated || enemy.animState === "stomp_stun") {
+      return;
+    }
+    for (const p of this.players) {
+      if (!p.connected || p.isHidden || !p.sessionId || this.stompCooldownBySlot[p.slot] > 0) {
+        continue;
+      }
+      if (p.vy <= 20) {
+        continue;
+      }
+      const horizOk = Math.abs(p.x - enemy.x) <= def.hitRadius;
+      const vertOk =
+        enemy.species === "pebble_tumbler"
+          ? p.y >= enemy.y - 108 && p.y <= enemy.y - 42
+          : p.y >= enemy.y - 58 && p.y <= enemy.y + 8;
+      if (horizOk && vertOk) {
+        this.stompCooldownBySlot[p.slot] = 340;
+        this.hurtCooldownBySlot[p.slot] = Math.max(this.hurtCooldownBySlot[p.slot], 340);
+        enemy.animState = "stomp_stun";
+        enemy.mode = "stunned";
+        enemy.stunRemainingMs = 1350;
+        enemy.vx = 0;
+        enemy.vy = 0;
+        enemy.flashActive = false;
+        enemy.stompSeq = (enemy.stompSeq ?? 0) + 1;
+        stompEvents.push({
+          sessionId: p.sessionId,
+          enemyId: enemy.id,
+          x: enemy.x,
+          y: enemy.species === "pebble_tumbler" ? enemy.y - 60 : enemy.y - 16,
+        });
+        return;
+      }
+    }
+  }
+
   private createEnemiesForRoom(room: ServerRoomBlueprint): SyncedEnemyState[] {
-    return room.enemies.map((def: EnemySpawnDef) => ({
-      id: def.id,
-      x: def.startX,
-      y: def.y,
-      vx: def.speed,
-      facing: 1,
-      mode: "patrol",
-      stunRemainingMs: 0,
-    }));
+    return room.enemies.map((def: EnemySpawnDef) => {
+      const species = def.species ?? "sentinel";
+      const maxHp = def.maxHp ?? (species === "pebble_tumbler" ? 4 : species === "lantern_mite" ? 3 : 0);
+      return {
+        id: def.id,
+        species,
+        x: def.startX,
+        y: def.y,
+        vx: def.speed,
+        vy: 0,
+        facing: 1,
+        mode: "patrol",
+        stunRemainingMs: 0,
+        hp: maxHp,
+        maxHp,
+        animState: species === "lantern_mite" ? "fly" : "walk",
+        hitSeq: 0,
+        flashActive: false,
+        stateTimerMs: 1200,
+        hitInvulnMs: 0,
+        rollDistance: 0,
+        baseY: def.y,
+        dashVx: 0,
+        dashVy: 0,
+        attackCooldownMs: 0,
+        stompSeq: 0,
+        defeated: false,
+      };
+    });
+  }
+
+  private distPointToSegment(
+    px: number,
+    py: number,
+    x1: number,
+    y1: number,
+    x2: number,
+    y2: number
+  ): number {
+    const l2 = (x2 - x1) * (x2 - x1) + (y2 - y1) * (y2 - y1);
+    if (l2 <= 0.0001) return Math.hypot(px - x1, py - y1);
+    const t = Math.max(0, Math.min(1, ((px - x1) * (x2 - x1) + (py - y1) * (y2 - y1)) / l2));
+    return Math.hypot(px - (x1 + t * (x2 - x1)), py - (y1 + t * (y2 - y1)));
+  }
+
+  private isSegmentBlockedBySolid(x1: number, y1: number, x2: number, y2: number): boolean {
+    const steps = 6;
+    for (let s = 1; s < steps; s += 1) {
+      const t = s / steps;
+      const sx = x1 + (x2 - x1) * t;
+      const sy = y1 + (y2 - y1) * t;
+      for (const wall of this.room.shortcutWalls) {
+        const isLockedArenaGate = wall.id === "r4_east_gate" && Boolean(this.roomBoss?.isEncounterLocked());
+        if (wall.kind === "echo_bridge" || (!isLockedArenaGate && this.hasWorldFlag(wall.flagId))) continue;
+        const left = wall.x - wall.width / 2;
+        const top = wall.y;
+        if (sx >= left && sx <= left + wall.width && sy >= top && sy <= top + wall.height) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  private findClosestLivingPlayer(x: number, y: number, maxRange: number): SyncedPlayerState | null {
+    let best: SyncedPlayerState | null = null;
+    let bestDist = maxRange;
+    for (const p of this.players) {
+      if (!p.connected || p.isHidden || !p.sessionId) continue;
+      const d = Math.hypot(p.x - x, p.y - 24 - y);
+      if (d <= bestDist) {
+        bestDist = d;
+        best = p;
+      }
+    }
+    return best;
+  }
+
+  private updatePebbleTumbler(
+    enemy: SyncedEnemyState,
+    def: EnemySpawnDef,
+    dt: number,
+    deltaMs: number,
+    hurtPlayers: Array<{ sessionId: string; source: string; respawn?: { x: number; y: number }; knockbackDir?: -1 | 1 }>
+  ) {
+    enemy.flashActive = false;
+    if (enemy.attackCooldownMs > 0) {
+      enemy.attackCooldownMs = Math.max(0, enemy.attackCooldownMs - deltaMs);
+    }
+
+    if (enemy.animState === "hurt" || enemy.animState === "stomp_stun") {
+      enemy.vx = 0;
+      enemy.stunRemainingMs = Math.max(0, enemy.stunRemainingMs - deltaMs);
+      if (enemy.stunRemainingMs === 0) {
+        enemy.mode = "patrol";
+        enemy.animState = "walk";
+        enemy.stateTimerMs = 900;
+      }
+      return null;
+    }
+
+    // Close-range Ground Slam sequence
+    if (enemy.animState === "slam_warn") {
+      enemy.vx = 0;
+      enemy.stateTimerMs = Math.max(0, enemy.stateTimerMs - deltaMs);
+      if (enemy.stateTimerMs === 0) {
+        enemy.animState = "slam_impact";
+        enemy.stateTimerMs = 280;
+        enemy.rollDistance = 0; // tracks whether impact damage already fired
+      }
+      return null;
+    }
+
+    if (enemy.animState === "slam_impact") {
+      enemy.vx = 0;
+      if (enemy.rollDistance === 0) {
+        enemy.rollDistance = 1;
+        for (const p of this.players) {
+          if (!p.connected || p.isHidden || !p.sessionId || this.hurtCooldownBySlot[p.slot] > 0) {
+            continue;
+          }
+          if (Math.abs(p.x - enemy.x) <= 90 && Math.abs(p.y - enemy.y) <= 65) {
+            this.hurtCooldownBySlot[p.slot] = 1400;
+            const kbDir: -1 | 1 = p.x >= enemy.x ? 1 : -1;
+            const res = this.applyTeamDamage(p, 1, "pebble_tumbler", undefined, hurtPlayers, kbDir);
+            if (res.restored) return res.transition;
+          }
+        }
+      }
+      enemy.stateTimerMs = Math.max(0, enemy.stateTimerMs - deltaMs);
+      if (enemy.stateTimerMs === 0) {
+        enemy.animState = "slam_recover";
+        enemy.stateTimerMs = 380;
+      }
+      return null;
+    }
+
+    if (enemy.animState === "slam_recover") {
+      enemy.vx = 0;
+      enemy.stateTimerMs = Math.max(0, enemy.stateTimerMs - deltaMs);
+      if (enemy.stateTimerMs === 0) {
+        enemy.animState = "walk";
+        enemy.mode = "patrol";
+        enemy.attackCooldownMs = 1350;
+        enemy.stateTimerMs = 1400;
+      }
+      return null;
+    }
+
+    // Far-range Rolling Attack sequence
+    if (enemy.animState === "detect") {
+      enemy.vx = 0;
+      enemy.stateTimerMs = Math.max(0, enemy.stateTimerMs - deltaMs);
+      if (enemy.stateTimerMs === 0) {
+        enemy.animState = "curl";
+        enemy.stateTimerMs = 450;
+      }
+      return null;
+    }
+
+    if (enemy.animState === "curl") {
+      enemy.vx = 0;
+      enemy.stateTimerMs = Math.max(0, enemy.stateTimerMs - deltaMs);
+      if (enemy.stateTimerMs === 0) {
+        enemy.animState = "roll";
+        enemy.mode = "alert";
+        enemy.rollDistance = 0;
+      }
+      return null;
+    }
+
+    if (enemy.animState === "roll") {
+      const rollSpeed = 240;
+      enemy.vx = enemy.facing * rollSpeed;
+      const stepX = enemy.vx * dt;
+      enemy.x += stepX;
+      enemy.rollDistance += Math.abs(stepX);
+
+      // Check player collision during roll
+      for (const p of this.players) {
+        if (!p.connected || p.isHidden || !p.sessionId || this.hurtCooldownBySlot[p.slot] > 0) {
+          continue;
+        }
+        const dist = Math.hypot(p.x - enemy.x, p.y - 24 - (enemy.y - 28));
+        if (dist <= def.hitRadius) {
+          this.hurtCooldownBySlot[p.slot] = 1400;
+          const kbDir: -1 | 1 = enemy.facing;
+          enemy.vx = 0;
+          enemy.animState = "roll_hit";
+          enemy.mode = "alert";
+          enemy.stateTimerMs = 520;
+          const res = this.applyTeamDamage(p, 1, "pebble_tumbler", undefined, hurtPlayers, kbDir);
+          if (res.restored) return res.transition;
+          return null;
+        }
+      }
+
+      // Check solid wall collision (territory boundary wall)
+      let hitWall = false;
+      if (enemy.x <= def.minX) {
+        enemy.x = def.minX;
+        hitWall = true;
+      } else if (enemy.x >= def.maxX) {
+        enemy.x = def.maxX;
+        hitWall = true;
+      }
+      if (hitWall) {
+        enemy.vx = 0;
+        enemy.animState = "wall_crash";
+        enemy.stateTimerMs = 260;
+        enemy.mode = "stunned";
+        return null;
+      }
+
+      // Missed player without hitting wall -> brake & pop up (NO confused animation!)
+      if (enemy.rollDistance >= 175) {
+        enemy.animState = "roll_miss";
+        enemy.stateTimerMs = 220;
+        enemy.mode = "alert";
+        return null;
+      }
+      return null;
+    }
+
+    if (enemy.animState === "roll_hit") {
+      enemy.vx = 0;
+      enemy.stateTimerMs = Math.max(0, enemy.stateTimerMs - deltaMs);
+      if (enemy.stateTimerMs === 0) {
+        enemy.animState = "walk";
+        enemy.mode = "patrol";
+        enemy.attackCooldownMs = 1150;
+        enemy.stateTimerMs = 1400;
+      }
+      return null;
+    }
+
+    if (enemy.animState === "roll_miss") {
+      const brakeRatio = enemy.stateTimerMs / 220;
+      enemy.vx = enemy.facing * (120 * brakeRatio);
+      enemy.x = Math.max(def.minX, Math.min(def.maxX, enemy.x + enemy.vx * dt));
+      enemy.stateTimerMs = Math.max(0, enemy.stateTimerMs - deltaMs);
+      if (enemy.stateTimerMs === 0) {
+        enemy.vx = 0;
+        enemy.animState = "roll_recover";
+        enemy.stateTimerMs = 480;
+      }
+      return null;
+    }
+
+    if (enemy.animState === "roll_recover") {
+      enemy.vx = 0;
+      enemy.stateTimerMs = Math.max(0, enemy.stateTimerMs - deltaMs);
+      if (enemy.stateTimerMs === 0) {
+        enemy.animState = "walk";
+        enemy.mode = "patrol";
+        enemy.attackCooldownMs = 700;
+        enemy.stateTimerMs = 1400;
+      }
+      return null;
+    }
+
+    // Wall-only Crash -> Tumble -> Sitting Confused -> Shake Head -> Wake
+    if (enemy.animState === "wall_crash") {
+      enemy.vx = 0;
+      enemy.stateTimerMs = Math.max(0, enemy.stateTimerMs - deltaMs);
+      if (enemy.stateTimerMs === 0) {
+        enemy.animState = "wall_tumble";
+        enemy.stateTimerMs = 320;
+      }
+      return null;
+    }
+
+    if (enemy.animState === "wall_tumble") {
+      enemy.vx = -enemy.facing * 45;
+      enemy.x = Math.max(def.minX, Math.min(def.maxX, enemy.x + enemy.vx * dt));
+      enemy.stateTimerMs = Math.max(0, enemy.stateTimerMs - deltaMs);
+      if (enemy.stateTimerMs === 0) {
+        enemy.vx = 0;
+        enemy.animState = "wall_confused";
+        enemy.stateTimerMs = 1400;
+      }
+      return null;
+    }
+
+    if (enemy.animState === "wall_confused") {
+      enemy.vx = 0;
+      enemy.stateTimerMs = Math.max(0, enemy.stateTimerMs - deltaMs);
+      if (enemy.stateTimerMs === 0) {
+        enemy.animState = "wall_wake";
+        enemy.stateTimerMs = 520;
+      }
+      return null;
+    }
+
+    if (enemy.animState === "wall_wake") {
+      enemy.vx = 0;
+      enemy.stateTimerMs = Math.max(0, enemy.stateTimerMs - deltaMs);
+      if (enemy.stateTimerMs === 0) {
+        enemy.animState = "walk";
+        enemy.mode = "patrol";
+        enemy.attackCooldownMs = 1100;
+        enemy.stateTimerMs = 1500;
+      }
+      return null;
+    }
+
+    // Idle / Walk Patrol + Distance-Based Attack Selection
+    enemy.stateTimerMs = Math.max(0, enemy.stateTimerMs - deltaMs);
+    if (enemy.attackCooldownMs <= 0) {
+      const target = this.findClosestLivingPlayer(enemy.x, enemy.y - 24, 240);
+      if (target && Math.abs(target.y - enemy.y) <= 75) {
+        enemy.facing = target.x >= enemy.x ? 1 : -1;
+        enemy.vx = 0;
+        const distX = Math.abs(target.x - enemy.x);
+        if (distX <= 95) {
+          enemy.animState = "slam_warn";
+          enemy.mode = "alert";
+          enemy.stateTimerMs = 560;
+        } else {
+          enemy.animState = "detect";
+          enemy.mode = "alert";
+          enemy.stateTimerMs = 200;
+        }
+        return null;
+      }
+    }
+
+    if (enemy.animState === "idle") {
+      enemy.vx = 0;
+      if (enemy.stateTimerMs === 0) {
+        enemy.animState = "walk";
+        enemy.stateTimerMs = 2400;
+      }
+    } else {
+      enemy.animState = "walk";
+      enemy.vx = enemy.facing * def.speed;
+      enemy.x += enemy.vx * dt;
+      if (enemy.x <= def.minX) {
+        enemy.x = def.minX;
+        enemy.facing = 1;
+      } else if (enemy.x >= def.maxX) {
+        enemy.x = def.maxX;
+        enemy.facing = -1;
+      }
+      if (enemy.stateTimerMs === 0) {
+        enemy.animState = "idle";
+        enemy.stateTimerMs = 950;
+      }
+    }
+    return null;
+  }
+
+  private updateLanternMite(
+    enemy: SyncedEnemyState,
+    def: EnemySpawnDef,
+    dt: number,
+    deltaMs: number,
+    hurtPlayers: Array<{ sessionId: string; source: string; respawn?: { x: number; y: number }; knockbackDir?: -1 | 1 }>
+  ) {
+    if (enemy.attackCooldownMs > 0) {
+      enemy.attackCooldownMs = Math.max(0, enemy.attackCooldownMs - deltaMs);
+    }
+
+    if (enemy.animState === "hurt" || enemy.animState === "stomp_stun") {
+      enemy.vx = 0;
+      enemy.vy = 0;
+      enemy.flashActive = false;
+      enemy.stunRemainingMs = Math.max(0, enemy.stunRemainingMs - deltaMs);
+      if (enemy.stunRemainingMs === 0) {
+        enemy.mode = "patrol";
+        enemy.animState = "fly";
+        enemy.stateTimerMs = 800;
+      }
+      return null;
+    }
+
+    // Crystal pulse stun (external puzzle interaction only, never triggered by attacks)
+    if (enemy.animState === "dizzy") {
+      enemy.vx = 0;
+      enemy.vy = 0;
+      enemy.flashActive = false;
+      enemy.stunRemainingMs = Math.max(0, enemy.stunRemainingMs - deltaMs);
+      if (enemy.stunRemainingMs === 0) {
+        enemy.animState = "fly";
+        enemy.mode = "patrol";
+        enemy.stateTimerMs = 1000;
+      }
+      return null;
+    }
+
+    // STATE B — TARGET ACQUISITION
+    if (enemy.animState === "acquire") {
+      enemy.vx = 0;
+      enemy.vy = 0;
+      enemy.flashActive = false;
+      const target = this.findClosestLivingPlayer(enemy.x, enemy.y, 310);
+      if (target) {
+        enemy.facing = target.x >= enemy.x ? 1 : -1;
+      }
+      enemy.stateTimerMs = Math.max(0, enemy.stateTimerMs - deltaMs);
+      if (enemy.stateTimerMs === 0) {
+        if (target) {
+          enemy.animState = "charge";
+          enemy.mode = "alert";
+          enemy.flashActive = true;
+          enemy.stateTimerMs = 620;
+          enemy.dashVx = 0;
+          enemy.dashVy = 0;
+        } else {
+          enemy.animState = "fly";
+          enemy.mode = "patrol";
+          enemy.stateTimerMs = 900;
+        }
+      }
+      return null;
+    }
+
+    // STATE C — CHARGE (steps slightly back, intensifies glow, tracks target until final 180ms)
+    if (enemy.animState === "charge") {
+      enemy.flashActive = true;
+      const target = this.findClosestLivingPlayer(enemy.x, enemy.y, 340);
+      if (target) {
+        enemy.facing = target.x >= enemy.x ? 1 : -1;
+        // Back up slightly to create readable attack spacing
+        enemy.vx = -enemy.facing * 42;
+        enemy.x = Math.max(def.minX, Math.min(def.maxX, enemy.x + enemy.vx * dt));
+        if (enemy.stateTimerMs > 180 || (enemy.dashVx === 0 && enemy.dashVy === 0)) {
+          const dx = target.x - enemy.x;
+          const dy = (target.y - 26) - enemy.y;
+          const len = Math.max(1, Math.hypot(dx, dy));
+          enemy.dashVx = (dx / len) * 365;
+          enemy.dashVy = (dy / len) * 365;
+        }
+      } else if (enemy.dashVx === 0 && enemy.dashVy === 0) {
+        enemy.dashVx = enemy.facing * 365;
+        enemy.dashVy = 0;
+      }
+      enemy.stateTimerMs = Math.max(0, enemy.stateTimerMs - deltaMs);
+      if (enemy.stateTimerMs === 0) {
+        enemy.animState = "dash";
+        enemy.flashActive = false;
+        enemy.stateTimerMs = 520;
+        enemy.rollDistance = 0; // tracks whether dash already dealt damage
+      }
+      return null;
+    }
+
+    // STATE D — DASH ATTACK (swept collision, once per dash, transitions to retreat on hit or miss)
+    if (enemy.animState === "dash") {
+      enemy.flashActive = false;
+      const prevX = enemy.x;
+      const prevY = enemy.y;
+      enemy.vx = enemy.dashVx;
+      enemy.vy = enemy.dashVy;
+      enemy.x += enemy.vx * dt;
+      enemy.y += enemy.vy * dt;
+
+      let hitWall = false;
+      if (enemy.x <= def.minX) {
+        enemy.x = def.minX;
+        hitWall = true;
+      } else if (enemy.x >= def.maxX) {
+        enemy.x = def.maxX;
+        hitWall = true;
+      }
+      const minDashY = enemy.baseY - 85;
+      const maxDashY = enemy.baseY + 145;
+      if (enemy.y < minDashY) {
+        enemy.y = minDashY;
+        hitWall = true;
+      } else if (enemy.y > maxDashY) {
+        enemy.y = maxDashY;
+        hitWall = true;
+      }
+
+      if (enemy.rollDistance === 0) {
+        for (const p of this.players) {
+          if (!p.connected || p.isHidden || !p.sessionId || this.hurtCooldownBySlot[p.slot] > 0) {
+            continue;
+          }
+          const dist = this.distPointToSegment(p.x, p.y - 24, prevX, prevY, enemy.x, enemy.y);
+          if (dist <= def.hitRadius + 4) {
+            enemy.rollDistance = 1;
+            this.hurtCooldownBySlot[p.slot] = 1400;
+            const kbDir: -1 | 1 = enemy.vx >= 0 ? 1 : -1;
+            const res = this.applyTeamDamage(p, 1, "lantern_mite", undefined, hurtPlayers, kbDir);
+            enemy.vx = 0;
+            enemy.vy = 0;
+            enemy.animState = "dash_impact";
+            enemy.mode = "alert";
+            enemy.stateTimerMs = 160;
+            if (res.restored) return res.transition;
+            return null;
+          }
+        }
+      }
+
+      enemy.stateTimerMs = Math.max(0, enemy.stateTimerMs - deltaMs);
+      if (hitWall || enemy.stateTimerMs === 0) {
+        this.beginLanternMiteRetreat(enemy);
+      }
+      return null;
+    }
+
+    if (enemy.animState === "dash_impact") {
+      enemy.vx = 0;
+      enemy.vy = 0;
+      enemy.stateTimerMs = Math.max(0, enemy.stateTimerMs - deltaMs);
+      if (enemy.stateTimerMs === 0) {
+        this.beginLanternMiteRetreat(enemy);
+      }
+      return null;
+    }
+
+    // STATE E — RETREAT (deliberate evasive flight backwards & upward away from player)
+    if (enemy.animState === "retreat") {
+      enemy.flashActive = false;
+      const progress = 1 - enemy.stateTimerMs / 520;
+      const ease = Math.sin(Math.min(1, Math.max(0, progress)) * Math.PI);
+      enemy.vx = enemy.dashVx * ease;
+      enemy.vy = enemy.dashVy * ease;
+      enemy.x = Math.max(def.minX, Math.min(def.maxX, enemy.x + enemy.vx * dt));
+      enemy.y = Math.max(enemy.baseY - 75, Math.min(enemy.baseY + 95, enemy.y + enemy.vy * dt));
+      enemy.stateTimerMs = Math.max(0, enemy.stateTimerMs - deltaMs);
+      if (enemy.stateTimerMs === 0) {
+        enemy.vx = 0;
+        enemy.vy = 0;
+        enemy.animState = "reposition";
+        enemy.mode = "alert";
+        enemy.stateTimerMs = 750;
+        enemy.attackCooldownMs = 750;
+      }
+      return null;
+    }
+
+    // STATE F — REPOSITION & RECHARGE
+    if (enemy.animState === "reposition") {
+      enemy.flashActive = false;
+      const target = this.findClosestLivingPlayer(enemy.x, enemy.y, 310);
+      if (target) {
+        enemy.facing = target.x >= enemy.x ? 1 : -1;
+      }
+      const hoverY = enemy.baseY + Math.sin(this.roomSimTimeMs * 0.004 + def.startX * 0.01) * 16;
+      enemy.vy = (hoverY - enemy.y) * 3.0;
+      enemy.y += enemy.vy * dt;
+      enemy.vx = 0;
+      enemy.stateTimerMs = Math.max(0, enemy.stateTimerMs - deltaMs);
+      if (enemy.stateTimerMs === 0) {
+        if (target) {
+          enemy.animState = "charge";
+          enemy.mode = "alert";
+          enemy.flashActive = true;
+          enemy.stateTimerMs = 620;
+          enemy.dashVx = 0;
+          enemy.dashVy = 0;
+        } else {
+          enemy.animState = "fly";
+          enemy.mode = "patrol";
+          enemy.stateTimerMs = 900;
+        }
+      }
+      return null;
+    }
+
+    // STATE A — HOVER / PATROL
+    enemy.flashActive = false;
+    enemy.animState = "fly";
+    enemy.mode = "patrol";
+    enemy.vx = enemy.facing * def.speed;
+    enemy.x += enemy.vx * dt;
+    const patrolY = enemy.baseY + Math.sin(this.roomSimTimeMs * 0.0032 + def.startX * 0.01) * 22;
+    enemy.y += (patrolY - enemy.y) * Math.min(1, dt * 3.5);
+    if (enemy.x <= def.minX) {
+      enemy.x = def.minX;
+      enemy.facing = 1;
+    } else if (enemy.x >= def.maxX) {
+      enemy.x = def.maxX;
+      enemy.facing = -1;
+    }
+    enemy.stateTimerMs = Math.max(0, enemy.stateTimerMs - deltaMs);
+    if (enemy.stateTimerMs === 0 && enemy.attackCooldownMs <= 0) {
+      const target = this.findClosestLivingPlayer(enemy.x, enemy.y, 270);
+      if (target) {
+        enemy.facing = target.x >= enemy.x ? 1 : -1;
+        enemy.animState = "acquire";
+        enemy.mode = "alert";
+        enemy.stateTimerMs = 340;
+      } else {
+        enemy.stateTimerMs = 500;
+      }
+    }
+    return null;
+  }
+
+  private beginLanternMiteRetreat(enemy: SyncedEnemyState): void {
+    const target = this.findClosestLivingPlayer(enemy.x, enemy.y, 400);
+    const awayDirX = target ? (enemy.x >= target.x ? 1 : -1) : -enemy.facing;
+    enemy.facing = target ? (target.x >= enemy.x ? 1 : -1) : enemy.facing;
+    const dyToBase = enemy.baseY - 12 - enemy.y;
+    const len = Math.max(1, Math.hypot(awayDirX * 180, dyToBase));
+    enemy.dashVx = ((awayDirX * 180) / len) * 240;
+    enemy.dashVy = (dyToBase / len) * 240;
+    enemy.animState = "retreat";
+    enemy.mode = "alert";
+    enemy.stateTimerMs = 520;
+    enemy.flashActive = false;
   }
 
   private createInitialPlayer(

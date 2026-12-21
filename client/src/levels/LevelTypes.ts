@@ -139,7 +139,7 @@ export type LevelTimedTrapSpec =
     }
   | {
       id: string;
-      kind: "water_jet";
+      kind: "water_jet" | "spore_burst";
       x: number;
       y: number;
       width: number;
@@ -151,6 +151,15 @@ export type LevelTimedTrapSpec =
       activeMs: number;
       phaseOffsetMs?: number;
     };
+
+export type LevelBouncePadSpec = {
+  id: string;
+  x: number;
+  y: number;
+  width: number;
+  boostVy: number;
+  kind: "mushroom_cap" | "bloom_vent";
+};
 
 export type LevelGearSwitchSpec = {
   id: string;
@@ -203,6 +212,7 @@ export type LevelLeverSpec = {
   x: number;
   y: number;
   flagId: string;
+  requiredTimedFlags?: string[];
 };
 
 export type LevelShortcutWallSpec = {
@@ -216,10 +226,18 @@ export type LevelShortcutWallSpec = {
   openFromSide?: "any" | "left" | "right" | "above" | "below";
 };
 
+export type EnemySpecies = "sentinel" | "pebble_tumbler" | "lantern_mite";
+
 export type LevelEnemySpawnSpec = {
   id: string;
+  species?: EnemySpecies;
   startX: number;
   y: number;
+  minX?: number;
+  maxX?: number;
+  speed?: number;
+  hitRadius?: number;
+  maxHp?: number;
 };
 
 export type LevelListenerSpawnSpec = {
@@ -253,11 +271,58 @@ export type EchoResonancePuzzleSpec = {
   centerY: number;
 };
 
+export type EchoShardVariant =
+  | "coin_single"
+  | "coin_tilted"
+  | "coin_pair"
+  | "coin_trio"
+  | "coin_stack"
+  | "coin_pile_large"
+  | "rock_single"
+  | "rock_pair"
+  | "roots_cluster"
+  | "cave_stash"
+  | "urn_spill"
+  | "mound_pile";
+
 export type LevelEchoShardSpec = {
   id: string;
   x: number;
   y: number;
   label?: string;
+  variant?: EchoShardVariant;
+  grounded?: boolean;
+  seed?: number;
+  value?: number;
+};
+
+export function getEchoShardValueByVariant(variant?: EchoShardVariant): number {
+  switch (variant) {
+    case "coin_pile_large":
+    case "cave_stash":
+    case "mound_pile":
+      return 10;
+    case "coin_stack":
+    case "urn_spill":
+      return 5;
+    case "coin_pair":
+    case "coin_trio":
+    case "rock_pair":
+    case "roots_cluster":
+      return 3;
+    default:
+      return 1;
+  }
+}
+
+export type ShopBreakablePropSpec = {
+  id: string;
+  kind: "bottle" | "jar" | "crate" | "relic_urn";
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  shardDrop: number;
 };
 
 export type RoomBlueprint = {
@@ -293,9 +358,11 @@ export type RoomBlueprint = {
   fallingPlatforms?: LevelFallingPlatformSpec[];
   timedTraps?: LevelTimedTrapSpec[];
   gearSwitches?: LevelGearSwitchSpec[];
+  bouncePads?: LevelBouncePadSpec[];
   checkpoints: LevelCheckpointSpec[];
   secretPaths: LevelSecretSpec[];
   echoShards?: LevelEchoShardSpec[];
+  breakableProps?: ShopBreakablePropSpec[];
   transitions: LevelTransitionSpec[];
   audio: RoomAudioConfig;
   theme: RoomThemeConfig;

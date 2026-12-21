@@ -146,11 +146,25 @@ export class TeamRoom extends Room {
         );
         if (res.accepted) {
           this.broadcast("world_snapshot", this.simulation.buildSnapshot());
+          this.broadcast("shop_reaction", { kind: "purchase_success" });
           if (res.notice) {
             this.broadcast("room_notice", { message: res.notice });
           }
         } else if (res.reason) {
+          this.broadcast("shop_reaction", { kind: "purchase_fail" });
           client.send("room_notice", { message: res.reason });
+        }
+      }
+    );
+
+    this.onMessage(
+      "shop_equip_style",
+      (_client, payload: { style?: unknown }) => {
+        if (this.phase !== "started" || !this.simulation) {
+          return;
+        }
+        if (this.simulation.handleEquipWeaponStyle(payload?.style)) {
+          this.broadcast("world_snapshot", this.simulation.buildSnapshot());
         }
       }
     );
@@ -263,6 +277,16 @@ export class TeamRoom extends Room {
         target?.send("player_hurt", {
           source: hurt.source,
           respawn: hurt.respawn,
+          knockbackDir: hurt.knockbackDir,
+        });
+      }
+
+      for (const stomp of stepResult.stompEvents) {
+        const target = this.clients.find((c) => c.sessionId === stomp.sessionId);
+        target?.send("player_stomp_bounce", {
+          enemyId: stomp.enemyId,
+          x: stomp.x,
+          y: stomp.y,
         });
       }
 

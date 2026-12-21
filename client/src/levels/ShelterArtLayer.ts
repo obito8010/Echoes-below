@@ -50,12 +50,9 @@ type WaterfallStreamAnim = {
 };
 
 type PoolSurfaceAnim = {
+  sprite: Phaser.GameObjects.TileSprite;
   x: number;
-  y: number;
   width: number;
-  height: number;
-  surfaceY: number;
-  gfx: Phaser.GameObjects.Graphics;
 };
 
 type MistRibbon = {
@@ -266,6 +263,48 @@ export class ShelterArtLayer {
     this.createHangingSanctuaryLanterns(npcPos, echoNestPos);
     this.createAmbientShelterEffects(worldWidth, allWaters, echoNestPos, npcPos);
     this.createForegroundEdgeFraming(worldWidth, worldHeight);
+    this.bakeStaticGraphicsToRenderTextures(worldWidth, worldHeight);
+  }
+
+  /**
+   * Bakes static Phaser.Graphics objects into GPU RenderTextures once at room build time
+   * so WebGL never re-runs earcut polygon triangulation (`batchFillPath`) every frame.
+   */
+  private bakeStaticGraphicsToRenderTextures(worldWidth: number, worldHeight: number): void {
+    const veinSet = new Set<Phaser.GameObjects.Graphics>(this.shrineEchoVeins);
+    const buckets = new Map<number, Phaser.GameObjects.Graphics[]>();
+    const remaining: Phaser.GameObjects.GameObject[] = [];
+
+    for (const obj of this.ownedObjects) {
+      if (obj instanceof Phaser.GameObjects.Graphics && !veinSet.has(obj)) {
+        const d = Math.round(obj.depth * 100) / 100;
+        let list = buckets.get(d);
+        if (!list) {
+          list = [];
+          buckets.set(d, list);
+        }
+        list.push(obj);
+      } else {
+        remaining.push(obj);
+      }
+    }
+
+    if (buckets.size === 0) return;
+
+    this.ownedObjects.length = 0;
+    this.ownedObjects.push(...remaining);
+
+    for (const [depth, gfxList] of buckets.entries()) {
+      const rt = this.scene.add
+        .renderTexture(0, 0, worldWidth, worldHeight)
+        .setOrigin(0, 0)
+        .setDepth(depth);
+      for (const gfx of gfxList) {
+        rt.draw(gfx);
+        gfx.destroy();
+      }
+      this.ownedObjects.push(rt);
+    }
   }
 
   /** Plays an attentive turn, cloak acknowledge incline, and crimson Echo shimmer during interaction. */
@@ -351,7 +390,13 @@ export class ShelterArtLayer {
     const dt = Math.min(deltaMs, 50) / 1000;
     this.animPhase += dt * 1.65;
 
+    const cam = this.scene.cameras.main;
+    const viewL = cam.scrollX - 280;
+    const viewR = cam.scrollX + cam.width + 280;
+
     for (const wf of this.waterfalls) {
+      const refX = wf.mainStream?.x ?? wf.backVeil?.x ?? 0;
+      if (refX < viewL || refX > viewR) continue;
       if (wf.backVeil) wf.backVeil.tilePositionY -= 68 * dt;
       if (wf.mainStream) wf.mainStream.tilePositionY -= 165 * dt;
       if (wf.tendrilL) wf.tendrilL.tilePositionY -= 132 * dt;
@@ -360,11 +405,13 @@ export class ShelterArtLayer {
     }
 
     for (const pool of this.poolSurfaces) {
-      this.redrawPoolSurface(pool);
+      if (pool.x + pool.width < viewL || pool.x > viewR) continue;
+      pool.sprite.tilePositionX -= 22 * dt;
     }
 
     for (const m of this.mistRibbons) {
       m.sprite.x = m.minX + ((m.sprite.x - m.minX + m.speed * dt + m.span) % m.span);
+      if (m.sprite.x < viewL || m.sprite.x > viewR) continue;
       m.sprite.setAlpha(m.baseAlpha * (0.8 + 0.2 * Math.sin(this.animPhase * 0.7 + m.phase)));
     }
 
@@ -375,12 +422,14 @@ export class ShelterArtLayer {
     this.updateLivingCorruptedKip(dt, localFocus, partnerFocus);
 
     for (const sw of this.swayingSprites) {
+      if (sw.sprite.x < viewL || sw.sprite.x > viewR) continue;
       sw.sprite.setAngle(
         sw.baseAngle + Math.sin(this.animPhase * sw.speed + sw.phase) * sw.ampDeg
       );
     }
 
     for (const l of this.lanternRigs) {
+      if (l.container.x < viewL || l.container.x > viewR) continue;
       l.container.setAngle(Math.sin(this.animPhase * 0.72 + l.phaseOffset) * 2.1);
       l.glow.setAlpha(0.14 + 0.04 * Math.sin(this.animPhase * 2.2 + l.phaseOffset));
       l.glow.setScale(0.95 + 0.05 * Math.sin(this.animPhase * 1.8 + l.phaseOffset));
@@ -388,6 +437,7 @@ export class ShelterArtLayer {
 
     for (const p of this.pulsingGlows) {
       p.phase += dt * p.speed;
+      if (p.sprite.x < viewL || p.sprite.x > viewR) continue;
       const s = 0.5 + 0.5 * Math.sin(p.phase);
       p.sprite.setAlpha(p.baseAlpha + p.ampAlpha * s);
       p.sprite.setScale(p.baseScale + p.ampScale * s);
@@ -395,16 +445,16 @@ export class ShelterArtLayer {
 
     for (const d of this.driftingFx) {
       d.phase += dt * d.speed;
-      d.sprite.x = d.baseX + (d.bobX ?? 0) * Math.sin(d.phase * 0.75);
       d.baseX += d.vx * dt;
       d.sprite.y += d.vy * dt;
-      d.sprite.setAlpha(d.baseAlpha + d.ampAlpha * (0.5 + 0.5 * Math.sin(d.phase)));
-
       if (d.vy < 0 && d.sprite.y < d.minY) {
         d.sprite.y = d.resetY;
       } else if (d.vy > 0 && d.sprite.y > d.minY) {
         d.sprite.y = d.resetY;
       }
+      if (d.baseX < viewL || d.baseX > viewR) continue;
+      d.sprite.x = d.baseX + (d.bobX ?? 0) * Math.sin(d.phase * 0.75);
+      d.sprite.setAlpha(d.baseAlpha + d.ampAlpha * (0.5 + 0.5 * Math.sin(d.phase)));
     }
   }
 
@@ -2330,22 +2380,23 @@ export class ShelterArtLayer {
 
       this.waterfalls.push({ backVeil, mainStream, tendrilL, tendrilR, foamStream });
 
-      // Rich deep pool body + animated surface wave ribbon
+      // Rich deep pool body + pre-baked scrolling surface wave TileSprite (zero per-frame Graphics redraws)
       const poolVol = this.trackObj(this.scene.add.graphics().setDepth(4.18));
       poolVol.fillGradientStyle(0x116b7b, 0x116b7b, 0x052832, 0x052832, 0.34, 0.34, 0.58, 0.58);
       poolVol.fillRect(cfg.wz.x + 2, surfaceY, cfg.wz.width - 4, cfg.wz.height - 4);
 
-      const surfaceGfx = this.trackObj(this.scene.add.graphics().setDepth(4.45));
-      const poolAnim: PoolSurfaceAnim = {
+      this.ensurePoolWaveTexture();
+      const waveSprite = this.trackObj(
+        this.scene.add
+          .tileSprite(cfg.wz.x + 4, surfaceY - 8, Math.max(16, cfg.wz.width - 8), 16, "sh-pool-wave-crest-v1")
+          .setOrigin(0, 0)
+          .setDepth(4.45)
+      );
+      this.poolSurfaces.push({
+        sprite: waveSprite,
         x: cfg.wz.x,
-        y: cfg.wz.y,
         width: cfg.wz.width,
-        height: cfg.wz.height,
-        surfaceY,
-        gfx: surfaceGfx,
-      };
-      this.poolSurfaces.push(poolAnim);
-      this.redrawPoolSurface(poolAnim);
+      });
 
       // Soft splash, ripples & cool pool mist skimming water surface
       const splash = this.trackObj(
@@ -2432,30 +2483,36 @@ export class ShelterArtLayer {
     }
   }
 
-  private redrawPoolSurface(pool: PoolSurfaceAnim): void {
-    const { gfx, x, width, surfaceY } = pool;
-    gfx.clear();
+  private ensurePoolWaveTexture(): void {
+    const key = "sh-pool-wave-crest-v1";
+    if (this.scene.textures.exists(key)) return;
+    const tex = this.scene.textures.createCanvas(key, 256, 16);
+    if (!tex) return;
+    const ctx = tex.getContext();
+    ctx.clearRect(0, 0, 256, 16);
     const waveAt = (px: number) =>
-      Math.sin(px * 0.03 + this.animPhase * 1.6) * 2.1 +
-      Math.cos(px * 0.065 - this.animPhase * 1.1) * 1.0;
+      Math.sin((px / 256) * Math.PI * 4) * 2.1 + Math.cos((px / 256) * Math.PI * 8) * 1.0;
 
-    gfx.lineStyle(3.5, 0x2dd4bf, 0.34);
-    gfx.beginPath();
-    for (let px = x + 4; px <= x + width - 4; px += 14) {
-      const py = surfaceY + waveAt(px) + 1.5;
-      if (px === x + 4) gfx.moveTo(px, py);
-      else gfx.lineTo(px, py);
+    ctx.strokeStyle = "rgba(45, 212, 191, 0.34)";
+    ctx.lineWidth = 3.5;
+    ctx.beginPath();
+    for (let px = 0; px <= 256; px += 8) {
+      const py = 8 + waveAt(px) + 1.5;
+      if (px === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
     }
-    gfx.strokePath();
+    ctx.stroke();
 
-    gfx.lineStyle(1.4, 0xa5f3fc, 0.72);
-    gfx.beginPath();
-    for (let px = x + 4; px <= x + width - 4; px += 14) {
-      const py = surfaceY + waveAt(px);
-      if (px === x + 4) gfx.moveTo(px, py);
-      else gfx.lineTo(px, py);
+    ctx.strokeStyle = "rgba(165, 243, 252, 0.72)";
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    for (let px = 0; px <= 256; px += 8) {
+      const py = 8 + waveAt(px);
+      if (px === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
     }
-    gfx.strokePath();
+    ctx.stroke();
+    tex.refresh();
   }
 
   private createShelterDecorations(

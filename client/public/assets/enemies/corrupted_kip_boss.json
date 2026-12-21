@@ -1,0 +1,472 @@
+{
+  "frames": {
+    "turn_front": {
+      "frame": {
+        "x": 0,
+        "y": 0,
+        "w": 216,
+        "h": 164
+      },
+      "rotated": false,
+      "trimmed": false,
+      "spriteSourceSize": {
+        "x": 0,
+        "y": 0,
+        "w": 216,
+        "h": 164
+      },
+      "sourceSize": {
+        "w": 216,
+        "h": 164
+      }
+    },
+    "turn_3q": {
+      "frame": {
+        "x": 216,
+        "y": 0,
+        "w": 216,
+        "h": 164
+      },
+      "rotated": false,
+      "trimmed": false,
+      "spriteSourceSize": {
+        "x": 0,
+        "y": 0,
+        "w": 216,
+        "h": 164
+      },
+      "sourceSize": {
+        "w": 216,
+        "h": 164
+      }
+    },
+    "turn_side": {
+      "frame": {
+        "x": 432,
+        "y": 0,
+        "w": 216,
+        "h": 164
+      },
+      "rotated": false,
+      "trimmed": false,
+      "spriteSourceSize": {
+        "x": 0,
+        "y": 0,
+        "w": 216,
+        "h": 164
+      },
+      "sourceSize": {
+        "w": 216,
+        "h": 164
+      }
+    },
+    "turn_back": {
+      "frame": {
+        "x": 648,
+        "y": 0,
+        "w": 216,
+        "h": 164
+      },
+      "rotated": false,
+      "trimmed": false,
+      "spriteSourceSize": {
+        "x": 0,
+        "y": 0,
+        "w": 216,
+        "h": 164
+      },
+      "sourceSize": {
+        "w": 216,
+        "h": 164
+      }
+    },
+    "run_0": {
+      "frame": {
+        "x": 864,
+        "y": 0,
+        "w": 216,
+        "h": 164
+      },
+      "rotated": false,
+      "trimmed": false,
+      "spriteSourceSize": {
+        "x": 0,
+        "y": 0,
+        "w": 216,
+        "h": 164
+      },
+      "sourceSize": {
+        "w": 216,
+        "h": 164
+      }
+    },
+    "run_1": {
+      "frame": {
+        "x": 1080,
+        "y": 0,
+        "w": 216,
+        "h": 164
+      },
+      "rotated": false,
+      "trimmed": false,
+      "spriteSourceSize": {
+        "x": 0,
+        "y": 0,
+        "w": 216,
+        "h": 164
+      },
+      "sourceSize": {
+        "w": 216,
+        "h": 164
+      }
+    },
+    "run_2": {
+      "frame": {
+        "x": 0,
+        "y": 164,
+        "w": 216,
+        "h": 164
+      },
+      "rotated": false,
+      "trimmed": false,
+      "spriteSourceSize": {
+        "x": 0,
+        "y": 0,
+        "w": 216,
+        "h": 164
+      },
+      "sourceSize": {
+        "w": 216,
+        "h": 164
+      }
+    },
+    "run_3": {
+      "frame": {
+        "x": 216,
+        "y": 164,
+        "w": 216,
+        "h": 164
+      },
+      "rotated": false,
+      "trimmed": false,
+      "spriteSourceSize": {
+        "x": 0,
+        "y": 0,
+        "w": 216,
+        "h": 164
+      },
+      "sourceSize": {
+        "w": 216,
+        "h": 164
+      }
+    },
+    "run_4": {
+      "frame": {
+        "x": 432,
+        "y": 164,
+        "w": 216,
+        "h": 164
+      },
+      "rotated": false,
+      "trimmed": false,
+      "spriteSourceSize": {
+        "x": 0,
+        "y": 0,
+        "w": 216,
+        "h": 164
+      },
+      "sourceSize": {
+        "w": 216,
+        "h": 164
+      }
+    },
+    "run_5": {
+      "frame": {
+        "x": 648,
+        "y": 164,
+        "w": 216,
+        "h": 164
+      },
+      "rotated": false,
+      "trimmed": false,
+      "spriteSourceSize": {
+        "x": 0,
+        "y": 0,
+        "w": 216,
+        "h": 164
+      },
+      "sourceSize": {
+        "w": 216,
+        "h": 164
+      }
+    },
+    "cleave_windup": {
+      "frame": {
+        "x": 864,
+        "y": 164,
+        "w": 216,
+        "h": 164
+      },
+      "rotated": false,
+      "trimmed": false,
+      "spriteSourceSize": {
+        "x": 0,
+        "y": 0,
+        "w": 216,
+        "h": 164
+      },
+      "sourceSize": {
+        "w": 216,
+        "h": 164
+      }
+    },
+    "cleave_swing": {
+      "frame": {
+        "x": 1080,
+        "y": 164,
+        "w": 216,
+        "h": 164
+      },
+      "rotated": false,
+      "trimmed": false,
+      "spriteSourceSize": {
+        "x": 0,
+        "y": 0,
+        "w": 216,
+        "h": 164
+      },
+      "sourceSize": {
+        "w": 216,
+        "h": 164
+      }
+    },
+    "leap_charge": {
+      "frame": {
+        "x": 0,
+        "y": 328,
+        "w": 216,
+        "h": 164
+      },
+      "rotated": false,
+      "trimmed": false,
+      "spriteSourceSize": {
+        "x": 0,
+        "y": 0,
+        "w": 216,
+        "h": 164
+      },
+      "sourceSize": {
+        "w": 216,
+        "h": 164
+      }
+    },
+    "leap_air": {
+      "frame": {
+        "x": 216,
+        "y": 328,
+        "w": 216,
+        "h": 164
+      },
+      "rotated": false,
+      "trimmed": false,
+      "spriteSourceSize": {
+        "x": 0,
+        "y": 0,
+        "w": 216,
+        "h": 164
+      },
+      "sourceSize": {
+        "w": 216,
+        "h": 164
+      }
+    },
+    "slam_impact": {
+      "frame": {
+        "x": 432,
+        "y": 328,
+        "w": 216,
+        "h": 164
+      },
+      "rotated": false,
+      "trimmed": false,
+      "spriteSourceSize": {
+        "x": 0,
+        "y": 0,
+        "w": 216,
+        "h": 164
+      },
+      "sourceSize": {
+        "w": 216,
+        "h": 164
+      }
+    },
+    "recovery": {
+      "frame": {
+        "x": 648,
+        "y": 328,
+        "w": 216,
+        "h": 164
+      },
+      "rotated": false,
+      "trimmed": false,
+      "spriteSourceSize": {
+        "x": 0,
+        "y": 0,
+        "w": 216,
+        "h": 164
+      },
+      "sourceSize": {
+        "w": 216,
+        "h": 164
+      }
+    },
+    "proj_charge_0": {
+      "frame": {
+        "x": 864,
+        "y": 328,
+        "w": 216,
+        "h": 164
+      },
+      "rotated": false,
+      "trimmed": false,
+      "spriteSourceSize": {
+        "x": 0,
+        "y": 0,
+        "w": 216,
+        "h": 164
+      },
+      "sourceSize": {
+        "w": 216,
+        "h": 164
+      }
+    },
+    "proj_charge_1": {
+      "frame": {
+        "x": 1080,
+        "y": 328,
+        "w": 216,
+        "h": 164
+      },
+      "rotated": false,
+      "trimmed": false,
+      "spriteSourceSize": {
+        "x": 0,
+        "y": 0,
+        "w": 216,
+        "h": 164
+      },
+      "sourceSize": {
+        "w": 216,
+        "h": 164
+      }
+    },
+    "proj_windup": {
+      "frame": {
+        "x": 0,
+        "y": 492,
+        "w": 216,
+        "h": 164
+      },
+      "rotated": false,
+      "trimmed": false,
+      "spriteSourceSize": {
+        "x": 0,
+        "y": 0,
+        "w": 216,
+        "h": 164
+      },
+      "sourceSize": {
+        "w": 216,
+        "h": 164
+      }
+    },
+    "proj_slash": {
+      "frame": {
+        "x": 216,
+        "y": 492,
+        "w": 216,
+        "h": 164
+      },
+      "rotated": false,
+      "trimmed": false,
+      "spriteSourceSize": {
+        "x": 0,
+        "y": 0,
+        "w": 216,
+        "h": 164
+      },
+      "sourceSize": {
+        "w": 216,
+        "h": 164
+      }
+    },
+    "proj_burst": {
+      "frame": {
+        "x": 432,
+        "y": 492,
+        "w": 216,
+        "h": 164
+      },
+      "rotated": false,
+      "trimmed": false,
+      "spriteSourceSize": {
+        "x": 0,
+        "y": 0,
+        "w": 216,
+        "h": 164
+      },
+      "sourceSize": {
+        "w": 216,
+        "h": 164
+      }
+    },
+    "fire_projectile": {
+      "frame": {
+        "x": 648,
+        "y": 492,
+        "w": 216,
+        "h": 164
+      },
+      "rotated": false,
+      "trimmed": false,
+      "spriteSourceSize": {
+        "x": 0,
+        "y": 0,
+        "w": 216,
+        "h": 164
+      },
+      "sourceSize": {
+        "w": 216,
+        "h": 164
+      }
+    },
+    "guard": {
+      "frame": {
+        "x": 864,
+        "y": 492,
+        "w": 216,
+        "h": 164
+      },
+      "rotated": false,
+      "trimmed": false,
+      "spriteSourceSize": {
+        "x": 0,
+        "y": 0,
+        "w": 216,
+        "h": 164
+      },
+      "sourceSize": {
+        "w": 216,
+        "h": 164
+      }
+    }
+  },
+  "meta": {
+    "image": "corrupted_kip_boss.png",
+    "size": {
+      "w": 1296,
+      "h": 656
+    },
+    "scale": "1"
+  }
+}

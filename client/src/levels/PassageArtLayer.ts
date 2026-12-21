@@ -613,6 +613,7 @@ export class PassageArtLayer {
   ): void {
     // Structural background pillars supporting viaducts and upper terraces
     for (const col of [
+      { x: 598, y: 860, h: 350 },
       { x: 705, y: 790, h: 250 },
       { x: 1125, y: 790, h: 310 },
       { x: 1525, y: 760, h: 360 },
@@ -1016,7 +1017,6 @@ export class PassageArtLayer {
   private createPassageDetailsAndLanterns(blueprint: RoomBlueprint): void {
     // Broken pillars, rune stones, mushrooms, ferns, mossy floor accents, and crimson cave blooms
     for (const p of [
-      { x: 585, y: 750, w: 82, h: 175, flip: false },
       { x: 1035, y: 652, w: 78, h: 170, flip: true },
       { x: 1845, y: 567, w: 84, h: 185, flip: false },
       { x: 2375, y: 842, w: 86, h: 195, flip: true },
@@ -1038,7 +1038,7 @@ export class PassageArtLayer {
     // Crystal clusters, glowing mushrooms & cyan ferns across sunken & viaduct tiers
     for (const dec of [
       { frame: "dec_shrooms_cyan", x: 350, y: 903, w: 50, h: 62 },
-      { frame: "dec_cyan_fern", x: 615, y: 903, w: 74, h: 72 },
+      { frame: "dec_cyan_fern", x: 492, y: 903, w: 68, h: 66 },
       { frame: "dec_rune_stone", x: 705, y: 652, w: 66, h: 72 },
       { frame: "dec_shrooms_cyan", x: 915, y: 943, w: 48, h: 58 },
       { frame: "dec_cyan_fern", x: 1500, y: 913, w: 70, h: 66 },
