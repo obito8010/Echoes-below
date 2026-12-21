@@ -8,6 +8,10 @@ export const DROWNED_ARCHIVES_ASSET_KEYS = {
   PROPS: "drowned-archives-props",
   SHOP: "drowned-archives-curio-shop",
   ABYSSAL_VAULTS: "drowned-archives-abyssal-vaults",
+  DETAILS: "drowned-archives-library-details",
+  MURAL_WEST: "drowned-archives-mural-west",
+  MURAL_CENTER: "drowned-archives-mural-center",
+  MURAL_EAST: "drowned-archives-mural-east",
 } as const;
 
 export type DrownedArchivesFrameSpec = {
@@ -62,6 +66,15 @@ export const DROWNED_ARCHIVES_ABYSSAL_FRAMES: Record<string, DrownedArchivesFram
   da_vault_abyssal_flora: { x: 1440, y: 620, width: 360, height: 404 },
 };
 
+export const DROWNED_ARCHIVES_DETAIL_FRAMES: Record<string, DrownedArchivesFrameSpec> = {
+  da_ruined_bookshelf: { x: 0, y: 0, width: 512, height: 512 },
+  da_scholar_desk: { x: 512, y: 0, width: 512, height: 512 },
+  da_brass_clockwork: { x: 1024, y: 0, width: 512, height: 512 },
+  da_inscribed_column: { x: 0, y: 512, width: 512, height: 512 },
+  da_relic_display_case: { x: 512, y: 512, width: 512, height: 512 },
+  da_mural_archway: { x: 1024, y: 512, width: 512, height: 512 },
+};
+
 const ASSET_URLS: Array<[string, string]> = [
   [DROWNED_ARCHIVES_ASSET_KEYS.BG_FAR, "/assets/drowned_archives/da_bg_far.png"],
   [DROWNED_ARCHIVES_ASSET_KEYS.ARCH, "/assets/drowned_archives/da_architecture.png"],
@@ -69,6 +82,10 @@ const ASSET_URLS: Array<[string, string]> = [
   [DROWNED_ARCHIVES_ASSET_KEYS.PROPS, "/assets/drowned_archives/da_archive_props.png"],
   [DROWNED_ARCHIVES_ASSET_KEYS.SHOP, "/assets/drowned_archives/da_curio_shop.png"],
   [DROWNED_ARCHIVES_ASSET_KEYS.ABYSSAL_VAULTS, "/assets/drowned_archives/da_abyssal_vaults.png"],
+  [DROWNED_ARCHIVES_ASSET_KEYS.DETAILS, "/assets/drowned_archives/da_library_details.png"],
+  [DROWNED_ARCHIVES_ASSET_KEYS.MURAL_WEST, "/assets/drowned_archives/da_mural_west.png"],
+  [DROWNED_ARCHIVES_ASSET_KEYS.MURAL_CENTER, "/assets/drowned_archives/da_mural_center.png"],
+  [DROWNED_ARCHIVES_ASSET_KEYS.MURAL_EAST, "/assets/drowned_archives/da_mural_east.png"],
 ];
 
 let pendingArchivesLoad: Promise<void> | null = null;
@@ -80,6 +97,7 @@ export function registerDrownedArchivesAtlasFrames(scene: Phaser.Scene): boolean
     [DROWNED_ARCHIVES_ASSET_KEYS.PROPS, DROWNED_ARCHIVES_PROP_FRAMES],
     [DROWNED_ARCHIVES_ASSET_KEYS.SHOP, DROWNED_ARCHIVES_SHOP_FRAMES],
     [DROWNED_ARCHIVES_ASSET_KEYS.ABYSSAL_VAULTS, DROWNED_ARCHIVES_ABYSSAL_FRAMES],
+    [DROWNED_ARCHIVES_ASSET_KEYS.DETAILS, DROWNED_ARCHIVES_DETAIL_FRAMES],
   ];
 
   for (const [key, frames] of specs) {

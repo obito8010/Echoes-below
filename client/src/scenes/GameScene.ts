@@ -1828,7 +1828,7 @@ export class GameScene extends Phaser.Scene {
             const dropId = `${prop.id}_drop_${s + 1}`;
             if (this.localCollectedShards.has(dropId)) continue;
             const offset = prop.shardDrop === 2 ? (s === 0 ? -24 : 24) : 14;
-            const dropX = Phaser.Math.Clamp(prop.x + offset, 80, 1200);
+            const dropX = Phaser.Math.Clamp(prop.x + offset, 80, bp.worldWidth - 80);
             let groundTop = prop.y;
             for (const c of bp.colliders) {
               if (dropX >= c.left + 8 && dropX <= c.left + c.width - 8 && c.top >= prop.y - 8 && c.top <= groundTop) {
