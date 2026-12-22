@@ -1,0 +1,355 @@
+{
+  "frames": {
+    "run_0": {
+      "frame": {
+        "x": 0,
+        "y": 0,
+        "w": 200,
+        "h": 180
+      },
+      "rotated": false,
+      "trimmed": false,
+      "spriteSourceSize": {
+        "x": 0,
+        "y": 0,
+        "w": 200,
+        "h": 180
+      },
+      "sourceSize": {
+        "w": 200,
+        "h": 180
+      }
+    },
+    "run_1": {
+      "frame": {
+        "x": 200,
+        "y": 0,
+        "w": 200,
+        "h": 180
+      },
+      "rotated": false,
+      "trimmed": false,
+      "spriteSourceSize": {
+        "x": 0,
+        "y": 0,
+        "w": 200,
+        "h": 180
+      },
+      "sourceSize": {
+        "w": 200,
+        "h": 180
+      }
+    },
+    "run_2": {
+      "frame": {
+        "x": 400,
+        "y": 0,
+        "w": 200,
+        "h": 180
+      },
+      "rotated": false,
+      "trimmed": false,
+      "spriteSourceSize": {
+        "x": 0,
+        "y": 0,
+        "w": 200,
+        "h": 180
+      },
+      "sourceSize": {
+        "w": 200,
+        "h": 180
+      }
+    },
+    "run_3": {
+      "frame": {
+        "x": 600,
+        "y": 0,
+        "w": 200,
+        "h": 180
+      },
+      "rotated": false,
+      "trimmed": false,
+      "spriteSourceSize": {
+        "x": 0,
+        "y": 0,
+        "w": 200,
+        "h": 180
+      },
+      "sourceSize": {
+        "w": 200,
+        "h": 180
+      }
+    },
+    "run_4": {
+      "frame": {
+        "x": 800,
+        "y": 0,
+        "w": 200,
+        "h": 180
+      },
+      "rotated": false,
+      "trimmed": false,
+      "spriteSourceSize": {
+        "x": 0,
+        "y": 0,
+        "w": 200,
+        "h": 180
+      },
+      "sourceSize": {
+        "w": 200,
+        "h": 180
+      }
+    },
+    "run_5": {
+      "frame": {
+        "x": 1000,
+        "y": 0,
+        "w": 200,
+        "h": 180
+      },
+      "rotated": false,
+      "trimmed": false,
+      "spriteSourceSize": {
+        "x": 0,
+        "y": 0,
+        "w": 200,
+        "h": 180
+      },
+      "sourceSize": {
+        "w": 200,
+        "h": 180
+      }
+    },
+    "attack_0": {
+      "frame": {
+        "x": 0,
+        "y": 180,
+        "w": 200,
+        "h": 180
+      },
+      "rotated": false,
+      "trimmed": false,
+      "spriteSourceSize": {
+        "x": 0,
+        "y": 0,
+        "w": 200,
+        "h": 180
+      },
+      "sourceSize": {
+        "w": 200,
+        "h": 180
+      }
+    },
+    "attack_1": {
+      "frame": {
+        "x": 200,
+        "y": 180,
+        "w": 200,
+        "h": 180
+      },
+      "rotated": false,
+      "trimmed": false,
+      "spriteSourceSize": {
+        "x": 0,
+        "y": 0,
+        "w": 200,
+        "h": 180
+      },
+      "sourceSize": {
+        "w": 200,
+        "h": 180
+      }
+    },
+    "attack_2": {
+      "frame": {
+        "x": 400,
+        "y": 180,
+        "w": 200,
+        "h": 180
+      },
+      "rotated": false,
+      "trimmed": false,
+      "spriteSourceSize": {
+        "x": 0,
+        "y": 0,
+        "w": 200,
+        "h": 180
+      },
+      "sourceSize": {
+        "w": 200,
+        "h": 180
+      }
+    },
+    "attack_3": {
+      "frame": {
+        "x": 600,
+        "y": 180,
+        "w": 200,
+        "h": 180
+      },
+      "rotated": false,
+      "trimmed": false,
+      "spriteSourceSize": {
+        "x": 0,
+        "y": 0,
+        "w": 200,
+        "h": 180
+      },
+      "sourceSize": {
+        "w": 200,
+        "h": 180
+      }
+    },
+    "attack_4": {
+      "frame": {
+        "x": 800,
+        "y": 180,
+        "w": 200,
+        "h": 180
+      },
+      "rotated": false,
+      "trimmed": false,
+      "spriteSourceSize": {
+        "x": 0,
+        "y": 0,
+        "w": 200,
+        "h": 180
+      },
+      "sourceSize": {
+        "w": 200,
+        "h": 180
+      }
+    },
+    "attack_5": {
+      "frame": {
+        "x": 1000,
+        "y": 180,
+        "w": 200,
+        "h": 180
+      },
+      "rotated": false,
+      "trimmed": false,
+      "spriteSourceSize": {
+        "x": 0,
+        "y": 0,
+        "w": 200,
+        "h": 180
+      },
+      "sourceSize": {
+        "w": 200,
+        "h": 180
+      }
+    },
+    "idle_front": {
+      "frame": {
+        "x": 0,
+        "y": 360,
+        "w": 200,
+        "h": 180
+      },
+      "rotated": false,
+      "trimmed": false,
+      "spriteSourceSize": {
+        "x": 0,
+        "y": 0,
+        "w": 200,
+        "h": 180
+      },
+      "sourceSize": {
+        "w": 200,
+        "h": 180
+      }
+    },
+    "combat_ready": {
+      "frame": {
+        "x": 200,
+        "y": 360,
+        "w": 200,
+        "h": 180
+      },
+      "rotated": false,
+      "trimmed": false,
+      "spriteSourceSize": {
+        "x": 0,
+        "y": 0,
+        "w": 200,
+        "h": 180
+      },
+      "sourceSize": {
+        "w": 200,
+        "h": 180
+      }
+    },
+    "leap_strike": {
+      "frame": {
+        "x": 400,
+        "y": 360,
+        "w": 200,
+        "h": 180
+      },
+      "rotated": false,
+      "trimmed": false,
+      "spriteSourceSize": {
+        "x": 0,
+        "y": 0,
+        "w": 200,
+        "h": 180
+      },
+      "sourceSize": {
+        "w": 200,
+        "h": 180
+      }
+    },
+    "bite_attack": {
+      "frame": {
+        "x": 600,
+        "y": 360,
+        "w": 200,
+        "h": 180
+      },
+      "rotated": false,
+      "trimmed": false,
+      "spriteSourceSize": {
+        "x": 0,
+        "y": 0,
+        "w": 200,
+        "h": 180
+      },
+      "sourceSize": {
+        "w": 200,
+        "h": 180
+      }
+    },
+    "defeated": {
+      "frame": {
+        "x": 800,
+        "y": 360,
+        "w": 200,
+        "h": 180
+      },
+      "rotated": false,
+      "trimmed": false,
+      "spriteSourceSize": {
+        "x": 0,
+        "y": 0,
+        "w": 200,
+        "h": 180
+      },
+      "sourceSize": {
+        "w": 200,
+        "h": 180
+      }
+    }
+  },
+  "meta": {
+    "app": "echoes-below-king-kip-extractor",
+    "version": "1.1",
+    "image": "ember_stalker_atlas.png",
+    "format": "RGBA8888",
+    "size": {
+      "w": 1200,
+      "h": 540
+    },
+    "scale": "1"
+  }
+}

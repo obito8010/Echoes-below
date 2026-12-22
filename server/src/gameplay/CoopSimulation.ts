@@ -12,6 +12,13 @@ import {
   type SyncedBossState,
 } from "./CorruptedKipBoss.js";
 import {
+  KING_KIP_BOSS_ID,
+  KING_KIP_DEFEATED_FLAG,
+  KING_KIP_REWARD_SHARDS,
+  KING_KIP_REWARDED_FLAG,
+  KingKipBossAI,
+} from "./KingKipBoss.js";
+import {
   ListenerAI,
   type SoundKind,
   type SyncedListenerSnapshot,
@@ -331,7 +338,17 @@ export class CoopSimulation {
   private activeCheckpointId: string | null = null;
   private discoveredSecrets = new Set<string>();
   private enemies: SyncedEnemyState[] = [];
-  private roomBoss: CorruptedKipBossAI | null = null;
+  private roomBoss: CorruptedKipBossAI | KingKipBossAI | null = null;
+
+  private createBossForRoom(roomId: string): CorruptedKipBossAI | KingKipBossAI | null {
+    if (roomId === "room_04") {
+      return new CorruptedKipBossAI(this.hasWorldFlag(CORRUPTED_KIP_DEFEATED_FLAG));
+    }
+    if (roomId === "room_06") {
+      return new KingKipBossAI(this.hasWorldFlag(KING_KIP_DEFEATED_FLAG));
+    }
+    return null;
+  }
   private listener: ListenerAI | null = null;
   private expeditionComplete = false;
 
@@ -407,10 +424,7 @@ export class CoopSimulation {
       this.createInitialPlayer(2, slot2.sessionId, slot2.characterId, spawn.spawnB),
     ];
     this.enemies = this.createEnemiesForRoom(this.room);
-    this.roomBoss =
-      this.roomId === "room_04"
-        ? new CorruptedKipBossAI(this.hasWorldFlag(CORRUPTED_KIP_DEFEATED_FLAG))
-        : null;
+    this.roomBoss = this.createBossForRoom(this.roomId);
     this.listener = this.room.listener ? new ListenerAI(this.room.listener) : null;
     this.npcDialogueIndex = 0;
     this.roomSimTimeMs = 0;
@@ -880,37 +894,75 @@ export class CoopSimulation {
       }
     }
 
-    // 2b. Check Stage 04 Mini-Boss (The Corrupted Kip)
-    if (
-      this.roomBoss &&
-      this.roomBoss.canTakeDamage() &&
-      this.hitSwingsByTarget.get(CORRUPTED_KIP_BOSS_ID) !== swingId
-    ) {
-      const bossBox = this.roomBoss.getHitbox();
-      const bossCy = bossBox.top + bossBox.height * 0.5;
+    // 2b. Check Room Boss (Stage 04 Corrupted Kip or Stage 05 Final Boss King Kip)
+    if (this.roomBoss) {
+      const bossId = this.roomBoss instanceof KingKipBossAI ? KING_KIP_BOSS_ID : CORRUPTED_KIP_BOSS_ID;
       if (
-        rectsOverlap(hitbox, bossBox) &&
-        !this.isSegmentBlockedBySolid(player.x, player.y - 24, this.roomBoss.x, bossCy)
+        this.roomBoss.canTakeDamage() &&
+        this.hitSwingsByTarget.get(bossId) !== swingId
       ) {
+        const bossBox = this.roomBoss.getHitbox();
+        const bossCy = bossBox.top + bossBox.height * 0.5;
+        if (
+          rectsOverlap(hitbox, bossBox) &&
+          !this.isSegmentBlockedBySolid(player.x, player.y - 24, this.roomBoss.x, bossCy)
+        ) {
+          const dmg = (activeStyle === "echo_sword" ? 3 : 2) + (hasAmplifier ? 1 : 0);
+          const hitRes = this.roomBoss.applyPlayerAttackHit(player.x, dmg);
+          if (hitRes.accepted) {
+            this.hitSwingsByTarget.set(bossId, swingId);
+            this.echoMeter = Math.min(MAX_ECHO_METER, this.echoMeter + (hasAmplifier ? 24 : 16));
+            hits.push({
+              targetId: bossId,
+              kind: "sentinel",
+              x: this.roomBoss.x,
+              y: bossCy,
+            });
+            if (hitRes.defeatedNow && this.roomBoss.consumeDefeatEvent()) {
+              if (this.roomBoss instanceof KingKipBossAI) {
+                this.openedShortcuts.add(KING_KIP_DEFEATED_FLAG);
+                if (!this.openedShortcuts.has(KING_KIP_REWARDED_FLAG)) {
+                  this.openedShortcuts.add(KING_KIP_REWARDED_FLAG);
+                  this.totalShardsCurrency += KING_KIP_REWARD_SHARDS;
+                  shortcutOpenedNotice = `KING KIP DEFEATED — The Shattered Canopy Is Freed! (+${KING_KIP_REWARD_SHARDS} Echo Shards)`;
+                } else {
+                  shortcutOpenedNotice = "KING KIP DEFEATED — Final Victory Achieved!";
+                }
+              } else {
+                this.openedShortcuts.add(CORRUPTED_KIP_DEFEATED_FLAG);
+                if (!this.openedShortcuts.has(CORRUPTED_KIP_REWARDED_FLAG)) {
+                  this.openedShortcuts.add(CORRUPTED_KIP_REWARDED_FLAG);
+                  this.totalShardsCurrency += CORRUPTED_KIP_REWARD_SHARDS;
+                  shortcutOpenedNotice = `THE CORRUPTED KIP DEFEATED — Arena Purified! (+${CORRUPTED_KIP_REWARD_SHARDS} Echo Shards)`;
+                } else {
+                  shortcutOpenedNotice = "THE CORRUPTED KIP DEFEATED — Stage 05 Exit Unlocked!";
+                }
+              }
+            }
+          }
+        }
+      }
+
+      // 2c. Check King Kip's summoned minions (Echo-Glider & Ember-Stalker)
+      if (this.roomBoss instanceof KingKipBossAI && this.roomBoss.minions.length > 0) {
         const dmg = (activeStyle === "echo_sword" ? 3 : 2) + (hasAmplifier ? 1 : 0);
-        const hitRes = this.roomBoss.applyPlayerAttackHit(player.x, dmg);
-        if (hitRes.accepted) {
-          this.hitSwingsByTarget.set(CORRUPTED_KIP_BOSS_ID, swingId);
-          this.echoMeter = Math.min(MAX_ECHO_METER, this.echoMeter + (hasAmplifier ? 24 : 16));
-          hits.push({
-            targetId: CORRUPTED_KIP_BOSS_ID,
-            kind: "sentinel",
-            x: this.roomBoss.x,
-            y: bossCy,
-          });
-          if (hitRes.defeatedNow && this.roomBoss.consumeDefeatEvent()) {
-            this.openedShortcuts.add(CORRUPTED_KIP_DEFEATED_FLAG);
-            if (!this.openedShortcuts.has(CORRUPTED_KIP_REWARDED_FLAG)) {
-              this.openedShortcuts.add(CORRUPTED_KIP_REWARDED_FLAG);
-              this.totalShardsCurrency += CORRUPTED_KIP_REWARD_SHARDS;
-              shortcutOpenedNotice = `THE CORRUPTED KIP DEFEATED — Arena Purified! (+${CORRUPTED_KIP_REWARD_SHARDS} Echo Shards)`;
-            } else {
-              shortcutOpenedNotice = "THE CORRUPTED KIP DEFEATED — Stage 05 Exit Unlocked!";
+        for (const m of this.roomBoss.minions) {
+          if (m.state === "defeated" || this.hitSwingsByTarget.get(m.id) === swingId) continue;
+          const mBox = this.roomBoss.getMinionHitbox(m);
+          if (rectsOverlap(hitbox, mBox)) {
+            const mRes = this.roomBoss.applyMinionAttackHit(m.id, player.x, dmg);
+            if (mRes.accepted) {
+              this.hitSwingsByTarget.set(m.id, swingId);
+              this.echoMeter = Math.min(MAX_ECHO_METER, this.echoMeter + 12);
+              hits.push({
+                targetId: m.id,
+                kind: "sentinel",
+                x: mRes.x,
+                y: mRes.y - 24,
+              });
+              if (mRes.killed) {
+                this.totalShardsCurrency += 1;
+              }
             }
           }
         }
@@ -1681,9 +1733,13 @@ export class CoopSimulation {
         }
       }
       if (this.roomBoss.isEncounterLocked()) {
+        const lockBounds =
+          this.roomBoss instanceof KingKipBossAI
+            ? this.roomBoss.getArenaLockBounds()
+            : { minX: 4200, maxX: 6055 };
         for (const p of this.players) {
           if (p.connected) {
-            p.x = Math.max(4200, Math.min(6055, p.x));
+            p.x = Math.max(lockBounds.minX, Math.min(lockBounds.maxX, p.x));
           }
         }
       }
@@ -2153,10 +2209,7 @@ export class CoopSimulation {
     this.players[1].atExitGate = false;
 
     this.enemies = this.createEnemiesForRoom(this.room);
-    this.roomBoss =
-      this.roomId === "room_04"
-        ? new CorruptedKipBossAI(this.hasWorldFlag(CORRUPTED_KIP_DEFEATED_FLAG))
-        : null;
+    this.roomBoss = this.createBossForRoom(this.roomId);
     this.listener = this.room.listener ? new ListenerAI(this.room.listener) : null;
     this.npcDialogueIndex = 0;
     this.roomSimTimeMs = 0;

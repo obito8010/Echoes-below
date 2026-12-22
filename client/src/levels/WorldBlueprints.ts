@@ -918,7 +918,7 @@ export const WORLD_BLUEPRINTS: Record<string, RoomBlueprint> = {
         requiredFlag: "boss_r4_corrupted_kip_defeated",
         triggerMode: "interact",
         direction: "east",
-        targetRoomId: "room_05",
+        targetRoomId: "room_06",
         targetSpawnKey: "from_west",
       },
     ],
@@ -1298,8 +1298,8 @@ export const WORLD_BLUEPRINTS: Record<string, RoomBlueprint> = {
   room_06: {
     roomId: "room_06",
     regionId: "shattered_canopy",
-    order: 6,
-    title: "06 • THE SHATTERED CANOPY",
+    order: 5,
+    title: "05 • THE SHATTERED CANOPY",
     worldWidth: 6800,
     worldHeight: 1560,
     pitThresholdY: 1525,
@@ -1309,193 +1309,74 @@ export const WORLD_BLUEPRINTS: Record<string, RoomBlueprint> = {
       from_east: { spawnA: { x: 6410, y: 760 }, spawnB: { x: 6475, y: 760 } },
     },
     colliders: [
-      // Boundary shell
+      // Boundary shell & lowered basin floor (water surface lowered to y=1315)
       { left: 0, top: 0, width: 70, height: 1560, cracked: true },
       { left: 6730, top: 0, width: 70, height: 1560, cracked: true },
       { left: 0, top: 0, width: 6800, height: 74, cracked: true },
-      { left: 70, top: 1360, width: 6660, height: 200, mossyTop: true, cracked: true },
+      { left: 70, top: 1480, width: 6660, height: 80, mossyTop: true, cracked: true },
 
-      // West Entrance Sanctuary & Broken Canopy Path
+      // West Entrance Cliff & Smooth Staircase Steps (760 -> 800 -> 840 -> 880)
       { left: 70, top: 760, width: 510, height: 600, mossyTop: true, cracked: true },
-      { left: 580, top: 880, width: 220, height: 480, mossyTop: true, cracked: true },
-      { left: 860, top: 760, width: 220, height: 42, mossyTop: true, cracked: true },
-      { left: 1150, top: 480, width: 240, height: 34, mossyTop: true, cracked: true },
-      { left: 1470, top: 430, width: 280, height: 34, mossyTop: true, cracked: true },
-      { left: 1350, top: 800, width: 220, height: 42, mossyTop: true, cracked: true },
+      { left: 580, top: 800, width: 95, height: 80, mossyTop: true, cracked: true },
+      { left: 675, top: 840, width: 95, height: 40, mossyTop: true, cracked: true },
+      { left: 580, top: 880, width: 280, height: 480, mossyTop: true, cracked: true },
 
-      // West Pool Waterfall Stepping Islands
-      { left: 880, top: 1180, width: 200, height: 180, mossyTop: true, cracked: true },
-      { left: 1180, top: 1210, width: 180, height: 150, mossyTop: true, cracked: true },
-      { left: 1420, top: 1140, width: 180, height: 220, mossyTop: true, cracked: true },
+      // Individual Western Floating Traversal Platforms (reduced gaps 70-200px)
+      { left: 1000, top: 830, width: 270, height: 36, mossyTop: true, cracked: true }, // P1: Western lower
+      { left: 1290, top: 615, width: 260, height: 34, mossyTop: true, cracked: true }, // P2: Western upper-left
+      { left: 1620, top: 510, width: 280, height: 34, mossyTop: true, cracked: true }, // P3: Western upper
+      { left: 1470, top: 885, width: 270, height: 36, mossyTop: true, cracked: true }, // P4: Western inner
 
-      // Monumental Central Boss Arena Deck (2,480px unobstructed battlefield floor)
-      { left: 2060, top: 880, width: 2480, height: 84, mossyTop: true, cracked: true },
-      // Arena Outer Flank Tiers (center 2820..3780 stays clear above rune floor)
-      { left: 2180, top: 720, width: 260, height: 34, mossyTop: true, cracked: true },
-      { left: 2560, top: 580, width: 260, height: 34, mossyTop: true, cracked: true },
-      { left: 3780, top: 580, width: 260, height: 34, mossyTop: true, cracked: true },
-      { left: 4160, top: 720, width: 260, height: 34, mossyTop: true, cracked: true },
+      // Symmetrical Central Boss-Fight Platform (1900..4700, 1400px each side of x=3300)
+      { left: 1900, top: 880, width: 2800, height: 96, mossyTop: true, cracked: true },
 
-      // Under-Arena Ruined Colonnade Islands
-      { left: 2300, top: 1180, width: 280, height: 180, mossyTop: true, cracked: true },
-      { left: 2820, top: 1160, width: 280, height: 200, mossyTop: true, cracked: true },
-      { left: 3180, top: 1200, width: 240, height: 160, mossyTop: true, cracked: true },
-      { left: 3500, top: 1160, width: 280, height: 200, mossyTop: true, cracked: true },
-      { left: 4020, top: 1180, width: 280, height: 180, mossyTop: true, cracked: true },
+      // Symmetrical Elevated Tactical Boss Arena Platforms
+      { left: 2420, top: 680, width: 250, height: 34, mossyTop: true, cracked: true }, // Left Arena Perch
+      { left: 3930, top: 680, width: 250, height: 34, mossyTop: true, cracked: true }, // Right Arena Perch
 
-      // East Sanctuary, Rotating Bastion & Golden Completion Gate Podium
-      { left: 4630, top: 840, width: 200, height: 40, mossyTop: true, cracked: true },
-      { left: 4580, top: 1180, width: 240, height: 180, mossyTop: true, cracked: true },
-      { left: 5080, top: 820, width: 320, height: 42, mossyTop: true, cracked: true },
-      { left: 5080, top: 580, width: 210, height: 32, mossyTop: true, cracked: true },
-      { left: 5580, top: 480, width: 220, height: 34, mossyTop: true, cracked: true },
-      { left: 5060, top: 1120, width: 320, height: 240, mossyTop: true, cracked: true },
-      { left: 5480, top: 760, width: 340, height: 42, mossyTop: true, cracked: true },
+      // Individual Eastern Floating Traversal Platforms (red-X tail removed, smooth gaps 120-160px)
+      { left: 4860, top: 800, width: 270, height: 36, mossyTop: true, cracked: true }, // P6: Eastern middle
+      { left: 5250, top: 650, width: 260, height: 34, mossyTop: true, cracked: true }, // P7: Eastern upper-right
+
+      // East Cliff Approach & Golden Exit Landing (connected solid landing)
+      { left: 5640, top: 760, width: 370, height: 600, mossyTop: true, cracked: true },
       { left: 6010, top: 760, width: 720, height: 600, mossyTop: true, cracked: true },
     ],
     climbZones: [
-      { x: 1090, y: 460, width: 46, height: 320 },
-      { x: 1296, y: 780, width: 46, height: 410 },
-      { x: 2004, y: 860, width: 46, height: 380 },
-      { x: 4546, y: 860, width: 46, height: 330 },
-      { x: 5022, y: 560, width: 46, height: 300 },
+      { x: 1397, y: 615, width: 46, height: 270 },
+      { x: 1685, y: 885, width: 48, height: 425 }, // Western red-marked vine (beneath P4 to water)
+      { x: 4695, y: 880, width: 48, height: 430 }, // Eastern red-marked vine (beneath east central walkway to water)
+      { x: 5357, y: 650, width: 46, height: 230 },
     ],
     waterZones: [
-      { x: 800, y: 1220, width: 820, height: 140 },
-      { x: 2020, y: 1220, width: 2560, height: 140 },
-      { x: 4560, y: 1220, width: 480, height: 140 },
+      { x: 680, y: 1315, width: 5340, height: 165 },
     ],
     metalZones: [],
     hideZones: [],
-    plates: [
-      { id: "plate_a", x: 5140, y: 804, width: 88, height: 18 },
-      { id: "plate_b", x: 5640, y: 744, width: 88, height: 18 },
-    ],
+    plates: [],
     door: null,
-    crystal: { x: 1495, y: 800 },
-    levers: [
-      { id: "r6_west_bridge_lever", x: 1405, y: 800, flagId: "lever_canopy_west_bridge" },
-    ],
-    gearSwitches: [
-      {
-        id: "r6_east_gear_switch",
-        x: 5320,
-        y: 820,
-        timedDurationMs: 11500,
-        flagId: "gear_canopy_bastion",
-      },
-    ],
-    movingPlatforms: [
-      {
-        id: "r6_canopy_ring_plat",
-        x: 1710,
-        y: 620,
-        width: 140,
-        height: 26,
-        endX: 1710,
-        endY: 620,
-        periodMs: 6400,
-        orbitCenterX: 1740,
-        orbitCenterY: 600,
-        orbitRadius: 96,
-        orbitStartAngleRad: 0,
-        style: "archive_ring",
-      },
-    ],
-    fallingPlatforms: [
-      { id: "r6_collapse_1", x: 1140, y: 740, width: 140, height: 28, delayMs: 750, respawnMs: 2500 },
-      { id: "r6_collapse_2", x: 1850, y: 840, width: 150, height: 28, delayMs: 750, respawnMs: 2500 },
-      { id: "r6_collapse_3", x: 4890, y: 800, width: 150, height: 28, delayMs: 750, respawnMs: 2500 },
-    ],
-    shortcutWalls: [
-      {
-        id: "r6_east_bastion_bridge",
-        x: 5435,
-        y: 540,
-        width: 190,
-        height: 30,
-        flagId: "gear_canopy_bastion",
-        kind: "echo_bridge",
-        openFromSide: "any",
-      },
-      {
-        id: "r6_echo_bridge_west",
-        x: 1715,
-        y: 800,
-        width: 210,
-        height: 30,
-        flagId: "lever_canopy_west_bridge",
-        kind: "echo_bridge",
-        openFromSide: "any",
-      },
-      {
-        id: "r6_echo_bridge_east",
-        x: 5915,
-        y: 760,
-        width: 210,
-        height: 30,
-        flagId: "shortcut_canopy_east_gate",
-        kind: "echo_bridge",
-        openFromSide: "any",
-      },
-      {
-        id: "r6_canopy_east_gate",
-        x: 6290,
-        y: 540,
-        width: 46,
-        height: 220,
-        flagId: "shortcut_canopy_east_gate",
-        kind: "gate",
-        openFromSide: "any",
-      },
-    ],
+    crystal: null,
+    levers: [],
+    gearSwitches: [],
+    movingPlatforms: [],
+    fallingPlatforms: [],
+    shortcutWalls: [],
     enemies: [],
     listener: null,
     npc: null,
-    hazards: [
-      { id: "r6_lower_west_thorns", kind: "spikes", x: 1660, y: 1340, width: 200, height: 20 },
-      { id: "r6_east_pit_thorns", kind: "spikes", x: 5150, y: 1102, width: 120, height: 18 },
-    ],
-    timedTraps: [
-      {
-        id: "r6_east_timed_spikes",
-        kind: "timed_spikes",
-        x: 6080,
-        y: 742,
-        width: 110,
-        height: 18,
-        safeMs: 2100,
-        telegraphMs: 900,
-        activeMs: 1150,
-      },
-      {
-        id: "r6_east_crusher",
-        kind: "crushing_gate",
-        x: 6215,
-        y: 520,
-        width: 52,
-        height: 100,
-        closedY: 758,
-        openMs: 2300,
-        warningMs: 950,
-        slamMs: 520,
-        retractMs: 1150,
-      },
-    ],
+    hazards: [],
+    timedTraps: [],
     checkpoints: [
-      { id: "room_06_cp1", x: 1450, y: 800 },
+      { id: "room_06_cp1", x: 1605, y: 885 },
       { id: "room_06_cp2", x: 2140, y: 880 },
       { id: "room_06_cp3", x: 4460, y: 880 },
     ],
-    secretPaths: [
-      { id: "r6_secret_upper_bough", x: 1470, y: 310, width: 280, height: 130 },
-      { id: "r6_secret_under_arena", x: 3180, y: 1080, width: 240, height: 130 },
-    ],
+    secretPaths: [],
     echoShards: [
-      { id: "r6_shard_canopy_perch", x: 1610, y: 392 },
-      { id: "r6_shard_lower_waterfall", x: 1270, y: 1172 },
-      { id: "r6_shard_under_arena", x: 3300, y: 1162 },
-      { id: "r6_shard_east_bastion", x: 5690, y: 442 },
+      { id: "r6_shard_canopy_perch", x: 1760, y: 472 },
+      { id: "r6_shard_lower_waterfall", x: 1135, y: 792 },
+      { id: "r6_shard_under_arena", x: 4055, y: 642 },
+      { id: "r6_shard_east_bastion", x: 5380, y: 612 },
     ],
     transitions: [
       {
@@ -1507,7 +1388,7 @@ export const WORLD_BLUEPRINTS: Record<string, RoomBlueprint> = {
         requiresDoor: false,
         triggerMode: "interact",
         direction: "west",
-        targetRoomId: "room_05",
+        targetRoomId: "room_04",
         targetSpawnKey: "from_east",
       },
       {
@@ -1517,7 +1398,6 @@ export const WORLD_BLUEPRINTS: Record<string, RoomBlueprint> = {
         width: 112,
         height: 140,
         requiresDoor: false,
-        requiredFlag: "shortcut_canopy_east_gate",
         triggerMode: "interact",
         direction: "east",
         targetRoomId: "room_07",

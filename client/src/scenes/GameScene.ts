@@ -30,6 +30,7 @@ import { spawnPebbleArcVisual, spawnSoundWaveVisual } from "../enemies/ListenerV
 import { PebbleTumblerView } from "../enemies/PebbleTumblerView";
 import { LanternMiteView } from "../enemies/LanternMiteView";
 import { BossHealthBar } from "../ui/BossHealthBar";
+import { KingKipBossView } from "../enemies/KingKipBossView";
 import { spawnFloatingShardValue } from "../interactions/CoopObjectsView";
 import { getEchoShardValueByVariant, type RectBounds, type RoomBlueprint, type WaterZoneSpec } from "../levels/LevelTypes";
 import { RoomManager, type LoadedRoom } from "../levels/RoomManager";
@@ -862,22 +863,39 @@ export class GameScene extends Phaser.Scene {
     this.roomManager.applySnapshot(snapshot, localX);
     this.bossHealthBar?.sync(snapshot.boss ?? null);
     if (snapshot.boss) {
+      const isKingKip = snapshot.boss.id === "boss_r6_king_kip";
       if (snapshot.boss.state === "entrance" && this.lastBossBannerState === "dormant") {
-        this.showBanner("THE CORRUPTED KIP — THE VOID STALKER");
+        this.showBanner(
+          isKingKip
+            ? "KING KIP — THE ECHO-CORRUPTED MONARCH"
+            : "THE CORRUPTED KIP — THE VOID STALKER"
+        );
       } else if (
         snapshot.boss.state === "phase_transition" &&
         this.lastBossBannerState !== "phase_transition"
       ) {
-        this.showBanner(
-          snapshot.boss.phase === 3
-            ? "VOID FRENZY — CORRUPTION OVERLOAD!"
-            : "CORRUPTION AWAKENS — PHASE II!"
-        );
+        if (isKingKip) {
+          this.showBanner(
+            snapshot.boss.phase === 3
+              ? "PHASE III — THE ECHO-CORRUPTED MONARCH UNLEASHED!"
+              : "PHASE II — ECHO UNBOUND!"
+          );
+        } else {
+          this.showBanner(
+            snapshot.boss.phase === 3
+              ? "VOID FRENZY — CORRUPTION OVERLOAD!"
+              : "CORRUPTION AWAKENS — PHASE II!"
+          );
+        }
       } else if (
         snapshot.boss.state === "defeated" &&
         this.lastBossBannerState !== "defeated"
       ) {
-        this.showBanner("THE CORRUPTED KIP DEFEATED — Bloomwarden Arena Purified! (+25 Echo Shards)");
+        this.showBanner(
+          isKingKip
+            ? "KING KIP DEFEATED — The Shattered Canopy Is Freed! (+50 Echo Shards)"
+            : "THE CORRUPTED KIP DEFEATED — Bloomwarden Arena Purified! (+25 Echo Shards)"
+        );
       }
       this.lastBossBannerState = snapshot.boss.state;
     } else {
@@ -1886,6 +1904,8 @@ export class GameScene extends Phaser.Scene {
       }
 
       if (activeRoom.bossView && !activeRoom.bossView.isDefeated()) {
+        const isKingKip = activeRoom.bossView instanceof KingKipBossView;
+        const bossDmg = (activeStyle === "echo_sword" ? 3 : 2) + (hasAmplifier ? 1 : 0);
         const bb = activeRoom.bossView.getHitbox();
         const bossOverlaps =
           hitbox.left < bb.left + bb.width &&
@@ -1898,19 +1918,39 @@ export class GameScene extends Phaser.Scene {
           bossOverlaps &&
           !this.isLineBlockedByColliders(sprite.x, sprite.y - 24, bcx, bcy, bp.colliders)
         ) {
-          const bossDmg = (activeStyle === "echo_sword" ? 3 : 2) + (hasAmplifier ? 1 : 0);
           const bossRes = activeRoom.bossView.applyLocalHit(sprite.x, bossDmg);
           if (bossRes.accepted) {
             this.localEchoMeter = Math.min(100, this.localEchoMeter + (hasAmplifier ? 24 : 16));
             hits.push({ x: bcx, y: bcy });
             GameSoundEffects.playClawHit(isAmber, bcx, sprite.x);
             if (bossRes.defeatedNow) {
-              this.localOpenedFlags.add("boss_r4_corrupted_kip_defeated");
-              if (!this.localOpenedFlags.has("boss_r4_corrupted_kip_rewarded")) {
-                this.localOpenedFlags.add("boss_r4_corrupted_kip_rewarded");
-                this.localShardCurrency += 25;
+              if (isKingKip) {
+                this.localOpenedFlags.add("boss_r6_king_kip_defeated");
+                if (!this.localOpenedFlags.has("boss_r6_king_kip_rewarded")) {
+                  this.localOpenedFlags.add("boss_r6_king_kip_rewarded");
+                  this.localShardCurrency += 50;
+                }
+                this.showBanner("KING KIP DEFEATED — The Shattered Canopy Is Freed! (+50 Echo Shards)");
+              } else {
+                this.localOpenedFlags.add("boss_r4_corrupted_kip_defeated");
+                if (!this.localOpenedFlags.has("boss_r4_corrupted_kip_rewarded")) {
+                  this.localOpenedFlags.add("boss_r4_corrupted_kip_rewarded");
+                  this.localShardCurrency += 25;
+                }
+                this.showBanner("THE CORRUPTED KIP DEFEATED — Arena Purified! (+25 Echo Shards)");
               }
-              this.showBanner("THE CORRUPTED KIP DEFEATED — Arena Purified! (+25 Echo Shards)");
+            }
+          }
+        }
+        // Check King Kip's summoned minions (Echo-Glider & Ember-Stalker)
+        if (activeRoom.bossView instanceof KingKipBossView) {
+          const mRes = activeRoom.bossView.applyLocalMinionHit(hitbox, sprite.x, bossDmg);
+          if (mRes.hit) {
+            this.localEchoMeter = Math.min(100, this.localEchoMeter + 12);
+            hits.push({ x: mRes.x, y: mRes.y - 24 });
+            GameSoundEffects.playClawHit(isAmber, mRes.x, sprite.x);
+            if (mRes.killed) {
+              this.localShardCurrency += 1;
             }
           }
         }
@@ -2188,13 +2228,26 @@ export class GameScene extends Phaser.Scene {
         }
       }
       const bSnap = activeRoom.bossView.getSnapshot();
+      const isKingKip = bSnap.id === "boss_r6_king_kip";
       this.bossHealthBar?.sync(bSnap);
       if (bSnap.state === "entrance" && this.lastBossBannerState === "dormant") {
-        this.showBanner("THE CORRUPTED KIP — THE VOID STALKER");
-      } else if (bSnap.state === "phase_transition" && this.lastBossBannerState !== "phase_transition") {
         this.showBanner(
-          bSnap.phase === 3 ? "VOID FRENZY — CORRUPTION OVERLOAD!" : "CORRUPTION AWAKENS — PHASE II!"
+          isKingKip
+            ? "KING KIP — THE ECHO-CORRUPTED MONARCH"
+            : "THE CORRUPTED KIP — THE VOID STALKER"
         );
+      } else if (bSnap.state === "phase_transition" && this.lastBossBannerState !== "phase_transition") {
+        if (isKingKip) {
+          this.showBanner(
+            bSnap.phase === 3
+              ? "PHASE III — THE ECHO-CORRUPTED MONARCH UNLEASHED!"
+              : "PHASE II — ECHO UNBOUND!"
+          );
+        } else {
+          this.showBanner(
+            bSnap.phase === 3 ? "VOID FRENZY — CORRUPTION OVERLOAD!" : "CORRUPTION AWAKENS — PHASE II!"
+          );
+        }
       }
       this.lastBossBannerState = bSnap.state;
       activeRoom.hollowBloomArt?.setArenaCorruptedState(
@@ -2202,10 +2255,12 @@ export class GameScene extends Phaser.Scene {
         bSnap.phase
       );
       if (bSnap.state !== "dormant" && bSnap.state !== "defeated") {
+        const lockMin = isKingKip ? 1940 : 4200;
+        const lockMax = isKingKip ? 4660 : 6055;
         for (const actor of [p1, p2]) {
           const sp = actor.controller.getSprite();
-          if (sp.x >= 4170) {
-            const clampedX = Math.max(4200, Math.min(6055, sp.x));
+          if (sp.x >= lockMin - 40 && sp.x <= lockMax + 40) {
+            const clampedX = Math.max(lockMin, Math.min(lockMax, sp.x));
             if (clampedX !== sp.x) {
               actor.controller.resetPosition(clampedX, sp.y);
             }

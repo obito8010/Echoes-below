@@ -9,6 +9,11 @@ import { preloadShelterAssets } from "../levels/ShelterAssetManifest";
 import { PEBBLE_TUMBLER_ATLAS_KEY } from "../enemies/PebbleTumblerView";
 import { LANTERN_MITE_ATLAS_KEY } from "../enemies/LanternMiteView";
 import { CORRUPTED_KIP_BOSS_ATLAS_KEY } from "../enemies/CorruptedKipBossView";
+import {
+  KING_KIP_ATLAS_KEY,
+  ECHO_GLIDER_ATLAS_KEY,
+  EMBER_STALKER_ATLAS_KEY,
+} from "../enemies/KingKipBossView";
 import { ECHO_SHARD_ATLAS_KEY } from "../interactions/CoopObjectsView";
 import { FINNEAS_ATLAS_KEY } from "../shop/FinneasNpcView";
 
@@ -55,6 +60,21 @@ export class BootScene extends Phaser.Scene {
       CORRUPTED_KIP_BOSS_ATLAS_KEY,
       "assets/enemies/corrupted_kip_boss.png",
       "assets/enemies/corrupted_kip_boss.json"
+    );
+    this.load.atlas(
+      KING_KIP_ATLAS_KEY,
+      "assets/enemies/king_kip/king_kip_atlas.png",
+      "assets/enemies/king_kip/king_kip_atlas.json"
+    );
+    this.load.atlas(
+      ECHO_GLIDER_ATLAS_KEY,
+      "assets/enemies/king_kip/echo_glider_atlas.png",
+      "assets/enemies/king_kip/echo_glider_atlas.json"
+    );
+    this.load.atlas(
+      EMBER_STALKER_ATLAS_KEY,
+      "assets/enemies/king_kip/ember_stalker_atlas.png",
+      "assets/enemies/king_kip/ember_stalker_atlas.json"
     );
     this.load.atlas(
       ECHO_SHARD_ATLAS_KEY,

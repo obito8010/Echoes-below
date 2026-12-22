@@ -158,6 +158,14 @@ export type BossStateName =
   | "slam"
   | "projectile_charge"
   | "projectile_release"
+  | "melee_attack"
+  | "charge_attack"
+  | "thunder_attack"
+  | "spin_attack"
+  | "leap_attack"
+  | "overload_attack"
+  | "summon_windup"
+  | "summoning"
   | "recovery"
   | "phase_transition"
   | "staggered"
@@ -169,7 +177,15 @@ export type BossAttackKind =
   | "crimson_cleave"
   | "falling_ruin"
   | "ember_rend"
-  | "predators_fury";
+  | "predators_fury"
+  | "royal_sceptre_strike"
+  | "frenzied_charge"
+  | "thunder_summon"
+  | "sunfire_spin"
+  | "royal_cataclysm"
+  | "echo_overload_burst"
+  | "summon_corrupted_sprouts"
+  | "sovereigns_wrath";
 
 export type SyncedBossProjectile = {
   id: string;
@@ -178,6 +194,47 @@ export type SyncedBossProjectile = {
   vx: number;
   vy: number;
   radius: number;
+  kind?: "ember" | "echo_spit";
+};
+
+export type SyncedThunderStrike = {
+  id: string;
+  x: number;
+  y: number;
+  phase: "telegraph" | "strike";
+  timerMs: number;
+};
+
+export type SyncedBossPortal = {
+  id: string;
+  x: number;
+  y: number;
+  kind: "echo_glider" | "ember_stalker";
+  phase: "forming" | "open";
+  timerMs: number;
+};
+
+export type SyncedBossMinion = {
+  id: string;
+  kind: "echo_glider" | "ember_stalker";
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  facing: -1 | 1;
+  hp: number;
+  maxHp: number;
+  state:
+    | "idle"
+    | "move"
+    | "dive_windup"
+    | "dive_attack"
+    | "spit_windup"
+    | "spit_attack"
+    | "melee_windup"
+    | "melee_attack"
+    | "defeated";
+  hitSeq: number;
 };
 
 export type SyncedBossSnapshot = {
@@ -199,6 +256,10 @@ export type SyncedBossSnapshot = {
   targetLandingY?: number;
   shockwaveX?: number;
   shockwaveRadius?: number;
+  overloadRadius?: number;
+  thunderStrikes?: SyncedThunderStrike[];
+  summonPortals?: SyncedBossPortal[];
+  minions?: SyncedBossMinion[];
   hitSeq: number;
   attackSeq: number;
   vulnerable: boolean;

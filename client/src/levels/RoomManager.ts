@@ -6,6 +6,7 @@ import { SentinelView } from "../enemies/SentinelView";
 import { PebbleTumblerView, type RoomEnemyView } from "../enemies/PebbleTumblerView";
 import { LanternMiteView } from "../enemies/LanternMiteView";
 import { CorruptedKipBossView } from "../enemies/CorruptedKipBossView";
+import { KingKipBossView } from "../enemies/KingKipBossView";
 import { CoopObjectsView } from "../interactions/CoopObjectsView";
 import type { WorldSnapshot } from "../network/GameplaySync";
 import { PlatformCollision } from "../physics/PlatformCollision";
@@ -54,7 +55,7 @@ export type LoadedRoom = {
   objectsView: CoopObjectsView;
   trapsView: PassageTrapsView;
   enemies: Map<string, RoomEnemyView>;
-  bossView: CorruptedKipBossView | null;
+  bossView: CorruptedKipBossView | KingKipBossView | null;
   hollowBloomArt: HollowBloomArtLayer | null;
   listenerView: ListenerView | null;
   getDebugInfo: () => RoomRenderDebugInfo;
@@ -290,7 +291,11 @@ export class RoomManager {
         )
       : null;
 
-    const bossView = isHollowBloom ? new CorruptedKipBossView(this.scene) : null;
+    const bossView = isHollowBloom
+      ? new CorruptedKipBossView(this.scene)
+      : blueprint.roomId === "room_06"
+        ? new KingKipBossView(this.scene)
+        : null;
 
     const loaded: LoadedRoom = {
       blueprint,

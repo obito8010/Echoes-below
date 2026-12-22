@@ -522,7 +522,8 @@ export class WorldMapOverlay {
     const regionSvg: string[] = [];
     for (const node of Object.values(WORLD_MAP_REGIONS)) {
       const shape = CARTO_REGIONS[node.regionId];
-      const isDiscovered = discovered.has(node.regionId);
+      const isDeferred = node.regionId === "drowned_archives" && snapshot.regionId !== "drowned_archives";
+      const isDiscovered = !isDeferred && discovered.has(node.regionId);
       const isCurrent = snapshot.regionId === node.regionId;
       const isLitShelter = node.isShelter && shelters.has(node.regionId);
       const isRevealing = newlyRevealed.has(node.regionId);
@@ -674,7 +675,7 @@ export class WorldMapOverlay {
         </span>
         <span class="echoes-map-legend-item">
           <span class="echoes-map-swatch" style="background:#133a44;border:1.5px solid #67e8f9;"></span>
-          <span>Charted (${discovered.size}/${Object.keys(WORLD_MAP_REGIONS).length})</span>
+          <span>Charted (${Array.from(discovered).filter((r) => r !== "drowned_archives").length}/${Object.keys(WORLD_MAP_REGIONS).length - 1})</span>
         </span>
         <span class="echoes-map-legend-item">
           <span class="echoes-map-swatch" style="background:#050c10;border:1px dashed #3b606e;"></span>

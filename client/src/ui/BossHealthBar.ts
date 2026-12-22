@@ -6,11 +6,14 @@ import type { SyncedBossSnapshot } from "../network/GameplaySync";
  */
 export class BossHealthBar {
   private readonly root: HTMLDivElement;
+  private readonly nameEl: HTMLSpanElement;
+  private readonly subEl: HTMLSpanElement;
   private readonly fill: HTMLDivElement;
   private readonly phaseBadge: HTMLSpanElement;
   private visible = false;
   private lastPct = -1;
   private lastPhase = 0;
+  private lastBossId = "";
 
   constructor(parent: HTMLElement) {
     this.root = document.createElement("div");
@@ -20,10 +23,10 @@ export class BossHealthBar {
       "left:50%",
       "top:62px",
       "transform:translateX(-50%)",
-      "width:min(520px, 78vw)",
+      "width:min(540px, 80vw)",
       "padding:8px 14px 10px",
-      "background:rgba(10, 14, 18, 0.88)",
-      "border:1px solid rgba(202, 165, 96, 0.65)",
+      "background:rgba(10, 14, 18, 0.90)",
+      "border:1px solid rgba(202, 165, 96, 0.68)",
       "box-shadow:0 6px 24px rgba(0, 0, 0, 0.65), inset 0 0 14px rgba(185, 28, 28, 0.18)",
       "border-radius:4px",
       "pointer-events:none",
@@ -39,15 +42,15 @@ export class BossHealthBar {
     const titleWrap = document.createElement("div");
     titleWrap.style.cssText = "display:flex;align-items:baseline;gap:8px;";
 
-    const nameEl = document.createElement("span");
-    nameEl.textContent = "THE CORRUPTED KIP";
-    nameEl.style.cssText = "font-size:13px;font-weight:700;letter-spacing:1.4px;color:#f8ebd2;";
+    this.nameEl = document.createElement("span");
+    this.nameEl.textContent = "THE CORRUPTED KIP";
+    this.nameEl.style.cssText = "font-size:13px;font-weight:700;letter-spacing:1.4px;color:#f8ebd2;";
 
-    const subEl = document.createElement("span");
-    subEl.textContent = "THE VOID STALKER";
-    subEl.style.cssText = "font-size:10px;letter-spacing:1.2px;color:#fca5a5;opacity:0.88;";
+    this.subEl = document.createElement("span");
+    this.subEl.textContent = "THE VOID STALKER";
+    this.subEl.style.cssText = "font-size:10px;letter-spacing:1.2px;color:#fca5a5;opacity:0.88;";
 
-    titleWrap.append(nameEl, subEl);
+    titleWrap.append(this.nameEl, this.subEl);
 
     this.phaseBadge = document.createElement("span");
     this.phaseBadge.textContent = "PHASE I";
@@ -97,6 +100,26 @@ export class BossHealthBar {
     if (!shouldShow || !boss) {
       return;
     }
+
+    const isKingKip = boss.id === "boss_r6_king_kip";
+    if (boss.id !== this.lastBossId) {
+      this.lastBossId = boss.id;
+      this.lastPhase = 0;
+      this.nameEl.textContent = boss.name;
+      this.subEl.textContent = boss.title;
+      if (isKingKip) {
+        this.subEl.style.color = "#67e8f9";
+        this.root.style.borderColor = "rgba(245, 198, 92, 0.78)";
+        this.root.style.boxShadow = "0 6px 26px rgba(0, 0, 0, 0.72), inset 0 0 18px rgba(56, 189, 248, 0.22)";
+        this.fill.style.background = "linear-gradient(90deg, #b45309 0%, #f59e0b 52%, #38bdf8 100%)";
+      } else {
+        this.subEl.style.color = "#fca5a5";
+        this.root.style.borderColor = "rgba(202, 165, 96, 0.65)";
+        this.root.style.boxShadow = "0 6px 24px rgba(0, 0, 0, 0.65), inset 0 0 14px rgba(185, 28, 28, 0.18)";
+        this.fill.style.background = "linear-gradient(90deg, #991b1b 0%, #dc2626 65%, #f87171 100%)";
+      }
+    }
+
     const pct = Math.max(0, Math.min(100, Math.round((boss.hp / Math.max(1, boss.maxHp)) * 1000) / 10));
     if (pct !== this.lastPct) {
       this.lastPct = pct;
@@ -104,8 +127,17 @@ export class BossHealthBar {
     }
     if (boss.phase !== this.lastPhase) {
       this.lastPhase = boss.phase;
-      this.phaseBadge.textContent =
-        boss.phase === 3 ? "PHASE III • VOID FRENZY" : boss.phase === 2 ? "PHASE II • AWAKENED" : "PHASE I";
+      if (isKingKip) {
+        this.phaseBadge.textContent =
+          boss.phase === 3
+            ? "PHASE III • ECHO-CORRUPTED MONARCH"
+            : boss.phase === 2
+              ? "PHASE II • ECHO UNBOUND"
+              : "PHASE I • THE FALLEN MONARCH";
+      } else {
+        this.phaseBadge.textContent =
+          boss.phase === 3 ? "PHASE III • VOID FRENZY" : boss.phase === 2 ? "PHASE II • AWAKENED" : "PHASE I";
+      }
     }
   }
 
